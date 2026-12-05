@@ -11,3 +11,4 @@ client/android/app/build/
 client/android/.gradle/
 client/android/local.properties
 *.tsbuildinfo
+server/.env.vercel
