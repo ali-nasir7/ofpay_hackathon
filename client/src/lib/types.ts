@@ -1,0 +1,92 @@
+import type { EcPublicJwk } from './crypto';
+
+export type Role = 'customer' | 'merchant';
+
+export interface Session {
+  token: string;
+  role: Role;
+  profile: { id: string; name: string };
+}
+
+export interface AllowancePayload {
+  v: 1;
+  allowanceId: string;
+  customerId: string;
+  amountPaisa: number;
+  currency: 'PKR';
+  issuedAt: string;
+  expiresAt: string;
+  customerPubKey: EcPublicJwk;
+  issuer: string;
+  kid: string;
+}
+
+export interface LocalAllowance {
+  allowance: AllowancePayload;
+  issuerSig: string;
+  spentPaisa: number; // spent locally (offline)
+}
+
+export interface TxPayload {
+  v: 1;
+  txId: string;
+  allowanceId: string;
+  customerId: string;
+  merchantId: string;
+  requestId?: string;
+  amountPaisa: number;
+  currency: 'PKR';
+  nonce: string;
+  timestamp: string;
+  expiry: string;
+}
+
+/** Merchant payment-request QR */
+export interface MerchantRequestQR {
+  t: 'OPR';
+  v: 1;
+  merchantId: string;
+  merchantName: string;
+  requestId: string;
+  currency: 'PKR';
+  amountPaisa?: number;
+  expiresAt: string;
+}
+
+/** Customer payment QR */
+export interface PaymentQR {
+  t: 'OPP';
+  v: 1;
+  tx: TxPayload;
+  sig: string;
+  al: AllowancePayload;
+  alSig: string;
+}
+
+export type TxStatus = 'CREATED' | 'OFFLINE_VERIFIED' | 'SYNC_PENDING' | 'RECONCILED' | 'REJECTED' | 'DISPUTED';
+
+export interface LocalTx {
+  txId: string;
+  tx: TxPayload;
+  sig: string;
+  merchantName: string;
+  qr?: string;
+  status: TxStatus;
+  settlement: string;
+  reason?: string;
+  createdAt: string;
+  syncedAt?: string;
+}
+
+export interface Receipt {
+  txId: string;
+  tx: TxPayload;
+  sig: string;
+  al: AllowancePayload;
+  alSig: string;
+  status: TxStatus;
+  settlement: string;
+  reason?: string;
+  verifiedAt: string;
+  syncedAt?: string;
+}

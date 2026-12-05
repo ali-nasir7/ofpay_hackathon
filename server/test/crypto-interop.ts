@@ -1,0 +1,24 @@
+// DB-free test: client WebCrypto <-> server node:crypto interoperability + offline verifier.
+import { canonicalize as cc, exportPublicJwk, generateDeviceKey, signCanonical, verifyCanonical } from '../../client/src/lib/crypto.ts';
+import { verifyPaymentOffline } from '../../client/src/lib/verify.ts';
+import { canonicalize as sc, getIssuerKey, signIssuer, verifyEcdsa } from '../src/crypto.ts';
+let fail = 0;
+const ok = (n: string, c: boolean) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n); if (!c) fail++; };
+const keys = await generateDeviceKey();
+const pub = await exportPublicJwk(keys.publicKey);
+const al = { v: 1, allowanceId: 'al_x', customerId: 'cust_ali', amountPaisa: 200000, currency: 'PKR', issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3.6e6).toISOString(), customerPubKey: pub, issuer: 'T', kid: getIssuerKey().kid };
+ok('canonical JSON identical client/server', cc(al) === sc(al));
+const alSig = signIssuer(sc(al));
+ok('server issuer signature verifies in client WebCrypto', await verifyCanonical(getIssuerKey().publicJwk, al, alSig));
+const tx = { v: 1, txId: 'tx_123456789', allowanceId: 'al_x', customerId: 'cust_ali', merchantId: 'm1', amountPaisa: 100000, currency: 'PKR', nonce: 'abcdefghijk', timestamp: new Date().toISOString(), expiry: new Date(Date.now() + 9e5).toISOString() };
+const sig = await signCanonical(keys.privateKey, tx);
+ok('client signature verifies on server node:crypto', verifyEcdsa(pub, sc(tx), sig));
+ok('tampered tx fails on server', !verifyEcdsa(pub, sc({ ...tx, amountPaisa: 1 }), sig));
+const ctx = { merchantId: 'm1', issuerJwk: getIssuerKey().publicJwk, issuerKid: getIssuerKey().kid, isDuplicate: async () => false, spentOnAllowance: async () => 0 };
+const r = await verifyPaymentOffline({ t: 'OPP', v: 1, tx, sig, al, alSig } as any, ctx);
+ok('full offline merchant verification passes', r.ok);
+ok('over-limit rejected', !(await verifyPaymentOffline({ t: 'OPP', v: 1, tx, sig, al, alSig } as any, { ...ctx, spentOnAllowance: async () => 150000 })).ok);
+ok('private key is non-extractable', keys.privateKey.extractable === false);
+const qrLen = JSON.stringify({ t: 'OPP', v: 1, tx, sig, al, alSig }).length;
+ok(`payment QR payload fits in one QR (${qrLen} chars)`, qrLen < 1800);
+console.log(fail ? `${fail} FAILED` : 'ALL CRYPTO CHECKS PASSED'); process.exit(fail ? 1 : 0);

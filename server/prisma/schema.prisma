@@ -1,0 +1,79 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Customer {
+  id            String      @id
+  name          String
+  username      String      @unique
+  passwordHash  String
+  balancePaisa  BigInt
+  reservedPaisa BigInt      @default(0)
+  publicKeyJwk  Json?
+  createdAt     DateTime    @default(now())
+  allowances    Allowance[]
+}
+
+model Merchant {
+  id                   String   @id
+  name                 String
+  username             String   @unique
+  passwordHash         String
+  settledBalancePaisa  BigInt   @default(0)
+  createdAt            DateTime @default(now())
+}
+
+model Allowance {
+  id             String    @id
+  customerId     String
+  customer       Customer  @relation(fields: [customerId], references: [id])
+  amountPaisa    BigInt
+  spentPaisa     BigInt    @default(0)
+  issuedAt       DateTime
+  expiresAt      DateTime
+  payload        Json
+  issuerSig      String
+  status         String    @default("ACTIVE")
+  createdAt      DateTime  @default(now())
+}
+
+model Transaction {
+  id               String   @id
+  allowanceId      String
+  customerId       String
+  merchantId       String
+  amountPaisa      BigInt
+  currency         String
+  nonce            String
+  txTimestamp      DateTime
+  txExpiry         DateTime
+  payload          Json
+  payloadHash      String
+  signature        String
+  status           String
+  settlement       String   @default("PENDING")
+  reason           String?
+  customerSynced   Boolean  @default(false)
+  merchantSynced   Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([allowanceId])
+  @@index([merchantId])
+  @@index([customerId])
+}
+
+model SyncEvent {
+  id        Int      @id @default(autoincrement())
+  txId      String
+  source    String
+  result    String
+  detail    String?
+  createdAt DateTime @default(now())
+}

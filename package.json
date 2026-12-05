@@ -1,0 +1,9 @@
+{
+  "name": "offlinepay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "vercel-install": "npm ci --prefix server && npm ci --prefix client",
+    "vercel-build": "npm run build --prefix server && npm run build --prefix client"
+  }
+}
