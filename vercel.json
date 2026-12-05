@@ -7,7 +7,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{server/dist/**,server/node_modules/.prisma/client/**,server/node_modules/swagger-ui-dist/**}"
+      "includeFiles": "{server/dist/**,server/node_modules/.prisma/client/**}"
     }
   },
   "rewrites": [

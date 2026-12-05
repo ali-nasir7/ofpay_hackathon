@@ -35,7 +35,8 @@ export interface SyncResult {
   reason?: string;
 }
 
-const CLOCK_SKEW_MS = 5 * 60 * 1000;
+// Device clocks drift; spending is bounded by the allowance amount, so time checks are lenient.
+const CLOCK_SKEW_MS = 30 * 60 * 1000;
 
 /**
  * Idempotent server-side re-verification + reconciliation of one offline transaction.
@@ -127,7 +128,7 @@ export async function reconcileItem(
       const merchant = await db.merchant.findUnique({ where: { id: tx.merchantId } });
       if (!merchant) return store('REJECTED', 'NONE', 'Unknown merchant');
       const ts = new Date(tx.timestamp).getTime();
-      if (ts > allowance.expiresAt.getTime() || ts < allowance.issuedAt.getTime() - CLOCK_SKEW_MS) {
+      if (ts > allowance.expiresAt.getTime() + CLOCK_SKEW_MS || ts < allowance.issuedAt.getTime() - CLOCK_SKEW_MS) {
         return store('REJECTED', 'NONE', 'Transaction created outside allowance validity window');
       }
       if (new Date(tx.expiry).getTime() < ts) return store('REJECTED', 'NONE', 'Invalid expiry');

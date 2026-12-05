@@ -15,6 +15,22 @@ offlinepay/
     test/                 crypto-interop (no DB) + e2e (live API)
 ```
 
+## Live deployment
+
+| What | URL |
+|---|---|
+| App | https://ofpay-hackathon.vercel.app |
+| Customer | https://ofpay-hackathon.vercel.app/c |
+| Merchant | https://ofpay-hackathon.vercel.app/m |
+| Back-office | https://ofpay-hackathon.vercel.app/admin |
+| API docs | https://ofpay-hackathon.vercel.app/api/docs |
+
+Hosted on Vercel (static client + Express API as a serverless function in `api/index.js`), with a Neon Postgres database connected through the Vercel marketplace.
+Required env vars on Vercel: `DATABASE_URL` / `POSTGRES_PRISMA_URL` (set by Neon), `ISSUER_PRIVATE_JWK`, `SESSION_SECRET`.
+Redeploy with `npx vercel deploy --prod` from the repo root. Migrations: `DATABASE_URL=<unpooled url> npx prisma migrate deploy` in `server/`.
+
+**Android APK:** `cd client; npm run apk`, which builds against `VITE_API_BASE` in `client/.env.android` (currently the Vercel URL). The server address can also be changed in-app on the home screen.
+
 ## First-time setup (Windows PowerShell)
 
 1. Set your PostgreSQL credentials in `server\.env`. A new database named `offlinepay` is created for this app, so existing databases are not touched:

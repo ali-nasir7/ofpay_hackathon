@@ -35,6 +35,7 @@ export const cachedWallet = () => db.kvGet<WalletInfo>('wallet');
 export async function reserveAllowance(s: Session, amountPaisa: number) {
   await registerDeviceKey(s);
   const r = await api('/api/allowances', { token: s.token, body: { amountPaisa } });
+  await db.setClockOffset(new Date(r.allowance.issuedAt).getTime() - Date.now());
   const list = await db.getAllowances();
   list.push({ allowance: r.allowance, issuerSig: r.issuerSig, spentPaisa: 0 });
   await db.setAllowances(list);
@@ -72,7 +73,7 @@ export async function createPayment(req: MerchantRequestQR, amountPaisa: number,
   const al = list.find((a) => isActive(a) && remaining(a) >= amountPaisa);
   if (!al) throw new Error('Insufficient offline allowance');
   const keys = await ensureDeviceKey();
-  const now = new Date();
+  const now = new Date(Date.now() + (await db.getClockOffset()));
   const tx: TxPayload = {
     v: 1,
     txId: randomId('tx_'),

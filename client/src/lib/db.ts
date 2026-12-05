@@ -23,6 +23,10 @@ export const getSession = (role: Role) => kvGet<Session>(`session:${role}`);
 export const setSession = (s: Session) => kvSet(`session:${s.role}`, s);
 export const clearSession = (role: Role) => kvDel(`session:${role}`);
 
+// Clock offset (server time - device time), learned while online
+export const getClockOffset = async () => (await kvGet<number>('clockOffset')) ?? 0;
+export const setClockOffset = (ms: number) => kvSet('clockOffset', ms);
+
 // Customer
 export const getDeviceKey = () => kvGet<CryptoKeyPair>('deviceKey');
 export const setDeviceKey = (k: CryptoKeyPair) => kvSet('deviceKey', k);

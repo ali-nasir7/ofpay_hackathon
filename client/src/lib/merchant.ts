@@ -7,6 +7,7 @@ import { verifyPaymentOffline } from './verify';
 /** Provision trusted issuer key while online so verification works offline later. */
 export async function provisionIssuerKey() {
   const k = await api('/api/issuer/public-key');
+  if (k.serverTime) await db.setClockOffset(new Date(k.serverTime).getTime() - Date.now());
   await db.setIssuerKeyCache({ ...k, fetchedAt: new Date().toISOString() });
   return k;
 }
@@ -32,6 +33,7 @@ export async function verifyAndStore(s: Session, p: PaymentQR) {
     merchantId: s.profile.id,
     issuerJwk: issuer.jwk,
     issuerKid: issuer.kid,
+    now: Date.now() + (await db.getClockOffset()),
     isDuplicate: async (id) => !!(await db.getReceipt(id)),
     spentOnAllowance: async (alId) =>
       receipts.filter((r) => r.tx.allowanceId === alId && r.status !== 'REJECTED').reduce((sum, r) => sum + r.tx.amountPaisa, 0),
@@ -40,7 +42,7 @@ export async function verifyAndStore(s: Session, p: PaymentQR) {
   if (result.ok) {
     receipt = {
       txId: p.tx.txId, tx: p.tx, sig: p.sig, al: p.al, alSig: p.alSig,
-      status: 'OFFLINE_VERIFIED', settlement: 'PENDING', verifiedAt: new Date().toISOString(),
+      status: 'OFFLINE_VERIFIED', settlement: 'PENDING', verifiedAt: new Date(Date.now() + (await db.getClockOffset())).toISOString(),
     };
     await db.putReceipt(receipt);
   }

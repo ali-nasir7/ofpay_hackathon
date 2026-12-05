@@ -3,7 +3,6 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import { PrismaClient, Prisma } from '@prisma/client';
 import { z } from 'zod';
-import swaggerUi from 'swagger-ui-express';
 import { canonicalize, getIssuerKey, hashPassword, makeToken, pickPublicJwk, readToken, signIssuer } from './crypto.js';
 import { reconcileItem, SyncItemSchema, type Source } from './reconcile.js';
 import { resetDemo } from './seed.js';
@@ -45,7 +44,12 @@ export function createApp(prisma: PrismaClient) {
     res.json({ ok: true, time: new Date().toISOString() });
   }));
 
-  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  // Self-contained Swagger UI page (works identically locally and on Vercel serverless)
+  const docsHtml = `<!doctype html><html><head><meta charset="utf-8"><title>OfflinePay API docs</title>
+<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"></head>
+<body><div id="ui"></div><script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>SwaggerUIBundle({ url: "/api/openapi.json", dom_id: "#ui" });</script></body></html>`;
+  app.get(['/api/docs', '/api/docs/'], (_req, res) => res.type('html').send(docsHtml));
   app.get('/api/openapi.json', (_req, res) => res.json(openapi));
 
   // ---------- Auth ----------
@@ -65,7 +69,7 @@ export function createApp(prisma: PrismaClient) {
   // ---------- Issuer ----------
   app.get('/api/issuer/public-key', (_req, res) => {
     const k = getIssuerKey();
-    res.json({ kid: k.kid, alg: 'ES256', jwk: k.publicJwk });
+    res.json({ kid: k.kid, alg: 'ES256', jwk: k.publicJwk, serverTime: new Date().toISOString() });
   });
 
   // ---------- Customer ----------
