@@ -1,12 +1,121 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
 
+/* ---------- OfflinePay design tokens ---------- */
 @theme {
-  --color-navy-950: #070e22;
-  --color-navy-900: #0b1530;
-  --color-navy-800: #13214a;
-  --color-navy-700: #1c2f66;
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Midnight surfaces */
+  --color-ink-950: #04070e;
+  --color-ink-900: #070c18;
+  --color-ink-850: #0a1122;
+  --color-ink-800: #0e172c;
+  --color-ink-700: #16213b;
+  --color-ink-600: #22304f;
+  --color-ink-500: #33446a;
+
+  /* Accents */
+  --color-volt: #c6f432;
+  --color-volt-soft: #e2fb8f;
+  --color-volt-deep: #8fb514;
+  --color-aqua: #38d6f0;
+
+  /* Text */
+  --color-fg: #f4f7fb;
+  --color-fg-muted: #9aa6bd;
+  --color-fg-dim: #66738c;
+
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+
+  --radius-card: 1.25rem;
+  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 20px 40px -24px rgb(0 0 0 / 0.7);
+  --shadow-volt: 0 0 0 1px rgb(198 244 50 / 0.35), 0 10px 30px -10px rgb(198 244 50 / 0.45);
 }
 
-body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+html { color-scheme: dark; }
+body {
+  font-family: var(--font-sans);
+  background: var(--color-ink-950);
+  color: var(--color-fg);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
 .tabular { font-variant-numeric: tabular-nums; }
+
+/* Ambient background used on app shells */
+.app-bg {
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, rgb(56 214 240 / 0.07), transparent 60%),
+    radial-gradient(50rem 30rem at -10% 0%, rgb(198 244 50 / 0.06), transparent 60%),
+    var(--color-ink-950);
+}
+
+@layer components {
+  /* Glass surface for key financial cards — used sparingly */
+  .glass {
+    background: linear-gradient(160deg, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.02));
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgb(255 255 255 / 0.08);
+  }
+  
+  .grid-lines {
+    background-image:
+      linear-gradient(rgb(255 255 255 / 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(255 255 255 / 0.035) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+  }
+  
+  /* Inputs */
+  .field {
+    width: 100%;
+    border-radius: 0.875rem;
+    background: var(--color-ink-900);
+    border: 1px solid var(--color-ink-600);
+    padding: 0.75rem 1rem;
+    color: var(--color-fg);
+    outline: none;
+    transition: border-color 150ms, box-shadow 150ms;
+  }
+  .field::placeholder { color: var(--color-fg-dim); }
+  .field:focus { border-color: var(--color-volt); box-shadow: 0 0 0 3px rgb(198 244 50 / 0.15); }
+  .field:disabled { opacity: 0.6; }
+}
+
+/* Links that wrap a full-width button must behave as blocks so vertical spacing applies */
+a:has(> button) { display: block; }
+
+/* Scrollbar */
+* { scrollbar-width: thin; scrollbar-color: var(--color-ink-600) transparent; }
+
+/* Skeleton shimmer */
+@keyframes shimmer { 100% { transform: translateX(100%); } }
+.skeleton { position: relative; overflow: hidden; background: var(--color-ink-800); }
+.skeleton::after {
+  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.05), transparent);
+  animation: shimmer 1.4s infinite;
+}
+
+/* QR scanner sweep */
+@keyframes sweep { 0% { top: 8%; } 50% { top: 88%; } 100% { top: 8%; } }
+.scan-line { animation: sweep 2.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after, .scan-line { animation: none; }
+}
+
+/* html5-qrcode injects its own video; make it fill the frame */
+#qr-reader video { width: 100% !important; height: 100% !important; object-fit: cover; border-radius: 1rem; }
+#qr-reader img[alt="Info icon"], #qr-reader__dashboard { display: none !important; }
+
+/* ---------- Print: only the receipt ---------- */
+@media print {
+  @page { margin: 14mm; }
+  body { background: #fff !important; color: #000 !important; }
+  body * { visibility: hidden; }
+  .print-area, .print-area * { visibility: visible; }
+  .print-area { position: absolute; inset: 0 auto auto 0; width: 100%; color: #000 !important; background: #fff !important; box-shadow: none !important; border: 1px solid #ccc !important; }
+  .print-area * { color: #000 !important; border-color: #bbb !important; }
+  .no-print { display: none !important; }
+}

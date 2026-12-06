@@ -99,7 +99,14 @@ export async function createPayment(req: MerchantRequestQR, amountPaisa: number,
   return qr;
 }
 
-export async function syncCustomer(s: Session) {
+let syncCustomerInFlight: Promise<{ synced: number; results: any[] }> | null = null;
+/** Concurrent callers share one upload (avoids duplicate uploads; the server is idempotent anyway). */
+export function syncCustomer(s: Session) {
+  if (!syncCustomerInFlight) syncCustomerInFlight = syncCustomerOnce(s).finally(() => { syncCustomerInFlight = null; });
+  return syncCustomerInFlight;
+}
+
+async function syncCustomerOnce(s: Session) {
   const pending = (await db.listTxs()).filter((t) => !t.syncedAt);
   if (!pending.length) return { synced: 0, results: [] as any[] };
   const { results } = await api('/api/sync/transactions', { token: s.token, body: { items: pending.map((t) => ({ tx: t.tx, sig: t.sig })) } });

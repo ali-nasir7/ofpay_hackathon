@@ -42,14 +42,21 @@ export async function verifyAndStore(s: Session, p: PaymentQR) {
   if (result.ok) {
     receipt = {
       txId: p.tx.txId, tx: p.tx, sig: p.sig, al: p.al, alSig: p.alSig,
-      status: 'OFFLINE_VERIFIED', settlement: 'PENDING', verifiedAt: new Date(Date.now() + (await db.getClockOffset())).toISOString(),
+      status: 'OFFLINE_VERIFIED', settlement: 'PENDING', checks: result.checks, verifiedAt: new Date(Date.now() + (await db.getClockOffset())).toISOString(),
     };
     await db.putReceipt(receipt);
   }
   return { ...result, receipt };
 }
 
-export async function syncMerchant(s: Session) {
+let syncMerchantInFlight: Promise<{ synced: number; results: any[] }> | null = null;
+/** Concurrent callers share one upload (avoids duplicate uploads; the server is idempotent anyway). */
+export function syncMerchant(s: Session) {
+  if (!syncMerchantInFlight) syncMerchantInFlight = syncMerchantOnce(s).finally(() => { syncMerchantInFlight = null; });
+  return syncMerchantInFlight;
+}
+
+async function syncMerchantOnce(s: Session) {
   const pending = (await db.listReceipts()).filter((r) => !r.syncedAt);
   if (!pending.length) return { synced: 0, results: [] as any[] };
   const { results } = await api('/api/sync/receipts', {

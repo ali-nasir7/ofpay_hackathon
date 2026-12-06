@@ -89,4 +89,6 @@ export interface Receipt {
   reason?: string;
   verifiedAt: string;
   syncedAt?: string;
+  /** Results of the offline checks performed at acceptance (receipts created before TrustLens lack this). */
+  checks?: { label: string; ok: boolean; detail?: string }[];
 }
