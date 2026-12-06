@@ -32,7 +32,8 @@ const check = (name: string, cond: boolean, extra?: unknown) => {
 const stage = (p: any, key: string) => p.stages.find((s: any) => s.key === key).state;
 const chk = (p: any, label: string) => p.checks.find((c: any) => c.label.startsWith(label)).state;
 
-await api('/api/demo/reset', { method: 'POST', body: {} });
+const admin = (await api('/api/admin/login', { body: { password: process.env.ADMIN_PASSWORD ?? 'admin-dev-only' } })).token;
+await api('/api/demo/reset', { method: 'POST', body: {}, token: admin });
 const cs = await api('/api/auth/login', { body: { username: 'ali', password: 'demo123', role: 'customer' } });
 const ms = await api('/api/auth/login', { body: { username: 'restaurant', password: 'demo123', role: 'merchant' } });
 await db.setSession(cs);
@@ -110,7 +111,7 @@ await db.setAllowances(allowances);
 const o2 = await cust.createPayment(req, 100_000, cs.profile.id);
 const os = await api('/api/sync/transactions', { token: cs.token, body: { items: [{ tx: o1.tx, sig: o1.sig }, { tx: o2.tx, sig: o2.sig }] } });
 
-const rec = await api('/api/reconciliation');
+const rec = await api('/api/reconciliation', { token: admin });
 const find = (id: string) => rec.transactions.find((x: any) => x.id === id);
 const pr = proofForAdmin(find(bad.tx.txId), rec.events);
 check('[admin rejected] headline REJECTED, final stage failed', pr.headline === 'REJECTED' && stage(pr, 'final') === 'failed');
@@ -127,6 +128,56 @@ if (disputed) {
 const pok = proofForAdmin(find(qr.tx.txId), rec.events);
 check('[admin reconciled] every check pass, every stage done', pok.checks.every((c) => c.state === 'pass') && pok.stages.every((s) => s.state === 'done'));
 
-await api('/api/demo/reset', { method: 'POST', body: {} });
+// ---------- 6. Hold / release (real client library) ----------
+const spentOn = async () => (await api('/api/reconciliation', { token: admin })).allowances.find((a: any) => a.id === qr.tx.allowanceId).spentPaisa;
+const localSpent = async () => (await db.getAllowances()).find((a) => a.allowance.allowanceId === qr.tx.allowanceId)!.spentPaisa;
+const txOf = async (id: string) => (await db.listTxs()).find((x) => x.txId === id)!;
+await cust.syncCustomer(cs); // device catches up: o1 (held), o2 (disputed), genuine 'bad' (conflicts with forged copy)
+// server: qr 1,000 settled + o1 500 held = 1,500
+check('[hold] server spent counts settled + held (1,500)', (await spentOn()) === 150_000, await spentOn());
+const o1Local = await txOf(o1.tx.txId);
+check('[hold] customer-uploaded payment shows as held, awaiting merchant', cust.displayStatus(o1Local) === 'AWAITING_MERCHANT', o1Local.status);
+const ph = proofForAdmin(find(o1.tx.txId), rec.events);
+check('[hold] admin proof: AWAITING_MERCHANT, checks pass, final stage current', ph.headline === 'AWAITING_MERCHANT' && stage(ph, 'final') === 'current' && chk(ph, 'Customer signature') === 'pass' && chk(ph, 'Synchronization') === 'notrun');
+let relErr = '';
+try { await cust.releaseHold(cs, o1.tx.txId); } catch (e: any) { relErr = e.message; }
+check('[hold] release refused before QR expiry', /not expired/i.test(relErr), relErr);
+
+// Payment signed 20 minutes ago (QR already expired) that no merchant ever received
+await db.setClockOffset(-20 * 60_000);
+const exp1 = await cust.createPayment(req, 10_000, cs.profile.id);
+const exp2 = await cust.createPayment(req, 20_000, cs.profile.id);
+await db.setClockOffset(0);
+const before = await localSpent();
+let rel = await cust.releaseHold(cs, exp1.tx.txId); // never synced
+check('[release] unsynced expired payment -> VOIDED locally, amount back in local allowance', rel.status === 'VOIDED' && !!rel.releasedAt && (await localSpent()) === before - 10_000);
+check('[release] server spent unchanged (was never counted)', (await spentOn()) === 150_000);
+await cust.syncCustomer(cs); // uploads exp2 -> held
+check('[release] expired upload held on server (1,700)', (await txOf(exp2.tx.txId)).status === 'SYNC_PENDING' && (await spentOn()) === 170_000);
+rel = await cust.releaseHold(cs, exp2.tx.txId);
+check('[release] held expired payment -> VOIDED, server spent back to 1,500', rel.status === 'VOIDED' && (await spentOn()) === 150_000);
+check('[release] local allowance restored', (await localSpent()) === before - 30_000);
+const rec2 = await api('/api/reconciliation', { token: admin });
+const pv = proofForAdmin(rec2.transactions.find((x: any) => x.id === exp2.tx.txId), rec2.events);
+check('[release] admin proof: VOIDED, signature pass, amount not re-run (na), final not settled', pv.headline === 'VOIDED' && chk(pv, 'Customer signature') === 'pass' && chk(pv, 'Amount') === 'na' && stage(pv, 'final') === 'failed');
+const pcv = await proofForCustomer(cs, await txOf(exp2.tx.txId));
+check('[release] customer proof headline VOIDED', pcv.headline === 'VOIDED', pcv.headline);
+
+// Late merchant receipt for exp2 (merchant accepted before expiry, synced late) -> settled; customer re-applies the spend
+const lateR = await api('/api/sync/receipts', { token: ms.token, body: { items: [{ tx: exp2.tx, sig: exp2.sig }] } });
+check('[late receipt] settled after release because allowance still covers it', lateR.results[0].status === 'RECONCILED', lateR.results);
+await cust.syncCustomer(cs);
+const e2 = await txOf(exp2.tx.txId);
+check('[late receipt] customer device: RECONCILED, release undone, spend re-applied', e2.status === 'RECONCILED' && !e2.releasedAt && (await localSpent()) === before - 10_000);
+
+// Customer uploaded first, merchant receipt second -> settled from the hold
+const mBefore = (await api('/api/merchant/profile', { token: ms.token })).settledBalancePaisa;
+const o1R = await api('/api/sync/receipts', { token: ms.token, body: { items: [{ tx: o1.tx, sig: o1.sig }] } });
+check('[hold->settle] merchant receipt settles held payment', o1R.results[0].status === 'RECONCILED' && !o1R.results[0].duplicate);
+check('[hold->settle] merchant paid exactly once', (await api('/api/merchant/profile', { token: ms.token })).settledBalancePaisa === mBefore + 50_000);
+await cust.syncCustomer(cs);
+check('[hold->settle] customer device refreshed to RECONCILED', (await txOf(o1.tx.txId)).status === 'RECONCILED');
+
+await api('/api/demo/reset', { method: 'POST', body: {}, token: admin });
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL TRUSTLENS CHECKS PASSED');
 process.exit(failures ? 1 : 0);

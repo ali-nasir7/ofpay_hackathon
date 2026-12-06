@@ -335,6 +335,8 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   CREATED: { label: 'Created', cls: 'border-ink-500 bg-ink-700/60 text-fg-muted' },
   OFFLINE_VERIFIED: { label: 'Offline verified', cls: 'border-volt/30 bg-volt/10 text-volt-soft' },
   SYNC_PENDING: { label: 'Sync pending', cls: 'border-amber-400/30 bg-amber-400/10 text-amber-200' },
+  AWAITING_MERCHANT: { label: 'Held · awaiting merchant', cls: 'border-amber-400/30 bg-amber-400/10 text-amber-200' },
+  VOIDED: { label: 'Released · not paid', cls: 'border-ink-500 bg-ink-700/60 text-fg-muted' },
   PENDING: { label: 'Settlement pending', cls: 'border-amber-400/30 bg-amber-400/10 text-amber-200' },
   RECONCILED: { label: 'Reconciled', cls: 'border-aqua/30 bg-aqua/10 text-cyan-100' },
   SETTLED_SIMULATED: { label: 'Settled · simulated', cls: 'border-aqua/30 bg-aqua/10 text-cyan-100' },
@@ -427,6 +429,15 @@ export function CopyBox({ text, label = 'Copy code' }: { text: string; label?: s
 }
 
 /** Camera scanner with image-upload and paste fallbacks (camera needs HTTPS or localhost). */
+// html5-qrcode calls video.play() without handling its promise; leaving the page while the camera is still starting
+// rejects it with a benign AbortError. Swallow only that specific rejection.
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason;
+    if (r?.name === 'AbortError' && /play\(\) request was interrupted/.test(String(r?.message))) e.preventDefault();
+  });
+}
+
 export function Scanner({ onResult, hint }: { onResult: (text: string) => void; hint?: string }) {
   const [mode, setMode] = useState<'camera' | 'paste'>('camera');
   const [err, setErr] = useState('');
@@ -484,8 +495,8 @@ export function Scanner({ onResult, hint }: { onResult: (text: string) => void; 
         ))}
       </div>
       {hint && <p className="text-xs leading-relaxed text-fg-muted">{hint}</p>}
-      {mode === 'camera' ? (
-        <>
+      {/* Camera view stays mounted (hidden) in paste mode: removing the <video> while play() is pending throws AbortError */}
+      <div className={mode === 'camera' ? 'space-y-4' : 'hidden'}>
           <div className="relative mx-auto aspect-square w-full max-w-sm overflow-hidden rounded-2xl border border-ink-700 bg-ink-950">
             <div id={id} className="absolute inset-0" />
             {/* Animated frame overlay */}
@@ -501,8 +512,8 @@ export function Scanner({ onResult, hint }: { onResult: (text: string) => void; 
             <Icon name="upload" className="h-4 w-4" /> Upload QR screenshot
             <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </label>
-        </>
-      ) : (
+      </div>
+      {mode === 'paste' && (
         <>
           <textarea value={paste} onChange={(e) => setPaste(e.target.value)} placeholder='Paste the QR payload ({"t":"OP…)' aria-label="QR payload"
             className="field h-40 font-mono text-xs" />

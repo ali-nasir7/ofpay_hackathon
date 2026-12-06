@@ -3,8 +3,8 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import { PrismaClient, Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { canonicalize, getIssuerKey, hashPassword, makeToken, pickPublicJwk, readToken, signIssuer } from './crypto.js';
-import { reconcileItem, SyncItemSchema, type Source } from './reconcile.js';
+import { adminPassword, adminPasswordTag, canonicalize, getIssuerKey, hashPassword, makeToken, pickPublicJwk, readToken, safeEqual, signIssuer } from './crypto.js';
+import { reconcileItem, releaseHold, SyncItemSchema, type Source } from './reconcile.js';
 import { resetDemo } from './seed.js';
 import { openapi } from './openapi.js';
 
@@ -30,7 +30,8 @@ export function createApp(prisma: PrismaClient) {
   const auth = (role?: Role) => (req: Request, res: Response, next: NextFunction) => {
     const h = req.headers.authorization || '';
     const t = h.startsWith('Bearer ') ? readToken(h.slice(7)) : null;
-    if (!t || (role && t.role !== role)) return res.status(401).json({ error: 'Unauthorized' });
+    // Only customer/merchant session tokens are accepted here (admin tokens are rejected).
+    if (!t || (t.role !== 'customer' && t.role !== 'merchant') || (role && t.role !== role)) return res.status(401).json({ error: 'Unauthorized' });
     (req as AuthedRequest).auth = { role: t.role, id: t.id };
     next();
   };
@@ -51,6 +52,40 @@ export function createApp(prisma: PrismaClient) {
 <script>SwaggerUIBundle({ url: "/api/openapi.json", dom_id: "#ui" });</script></body></html>`;
   app.get(['/api/docs', '/api/docs/'], (_req, res) => res.type('html').send(docsHtml));
   app.get('/api/openapi.json', (_req, res) => res.json(openapi));
+
+  // ---------- Admin (back office) ----------
+  const ADMIN_TTL_MS = 8 * 3600_000;
+  const adminAuth = (req: Request, res: Response, next: NextFunction) => {
+    const pw = adminPassword();
+    if (!pw) return res.status(503).json({ error: 'Admin access is not configured on this server' });
+    const h = req.headers.authorization || '';
+    const t = h.startsWith('Bearer ') ? readToken(h.slice(7)) : null;
+    if (!t || t.role !== 'admin' || typeof t.exp !== 'number' || t.tag !== adminPasswordTag(pw)) {
+      return res.status(401).json({ error: 'Admin authentication required' });
+    }
+    next();
+  };
+  // Brute-force throttle: max 10 failed attempts per client per 15 minutes (per server instance).
+  const failures = new Map<string, { n: number; until: number }>();
+  const clientKey = (req: Request) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  app.post('/api/admin/login', wrap(async (req, res) => {
+    const pw = adminPassword();
+    if (!pw) return res.status(503).json({ error: 'Admin access is not configured on this server' });
+    const key = clientKey(req);
+    const now = Date.now();
+    const f = failures.get(key);
+    if (f && f.until > now && f.n >= 10) return res.status(429).json({ error: 'Too many attempts — try again later' });
+    const { password } = z.object({ password: z.string().min(1).max(200) }).parse(req.body);
+    if (!safeEqual(password, pw)) {
+      const cur = f && f.until > now ? f : { n: 0, until: now + 15 * 60_000 };
+      cur.n++;
+      failures.set(key, cur);
+      return res.status(401).json({ error: 'Invalid admin password' });
+    }
+    failures.delete(key);
+    const exp = now + ADMIN_TTL_MS;
+    res.json({ token: makeToken({ role: 'admin', tag: adminPasswordTag(pw), exp }), expiresAt: new Date(exp).toISOString() });
+  }));
 
   // ---------- Auth ----------
   app.post('/api/auth/login', wrap(async (req, res) => {
@@ -184,8 +219,15 @@ export function createApp(prisma: PrismaClient) {
     res.json(await prisma.transaction.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 }));
   }));
 
-  // Demo back-office view (unauthenticated for demo convenience)
-  app.get('/api/reconciliation', wrap(async (_req, res) => {
+  // Customer releases the hold of a payment the merchant never accepted (only after the payment QR expired).
+  app.post('/api/transactions/release', auth('customer'), wrap(async (req, res) => {
+    const item = SyncItemSchema.pick({ tx: true, sig: true }).parse(req.body);
+    const r = await releaseHold(prisma, item, req.auth!.id);
+    res.status(r.httpStatus).json(r.body);
+  }));
+
+  // Back-office view (admin only)
+  app.get('/api/reconciliation', adminAuth, wrap(async (_req, res) => {
     const [txs, events, customers, merchants, allowances] = await Promise.all([
       prisma.transaction.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }),
       prisma.syncEvent.findMany({ orderBy: { id: 'desc' }, take: 100 }),
@@ -198,7 +240,7 @@ export function createApp(prisma: PrismaClient) {
     res.json({ summary: { total: txs.length, byStatus, syncEvents: events.length }, transactions: txs, events, customers, merchants, allowances });
   }));
 
-  app.post('/api/demo/reset', wrap(async (_req, res) => {
+  app.post('/api/demo/reset', adminAuth, wrap(async (_req, res) => {
     await resetDemo(prisma);
     res.json({ ok: true });
   }));

@@ -175,7 +175,7 @@ function TxList({ txs }: { txs: LocalTx[] }) {
             </Link>
             <div className="flex flex-col items-end gap-1">
               <div className="tabular text-sm font-semibold">−{pkr(t.tx.amountPaisa)}</div>
-              <Badge s={t.syncedAt ? t.status : 'SYNC_PENDING'} />
+              <Badge s={cust.displayStatus(t)} />
             </div>
             <Link to={`/c/proof/${t.txId}`} title="View payment proof" aria-label="View payment proof"
               className="rounded-lg p-2 text-fg-dim transition hover:bg-ink-700 hover:text-volt"><Icon name="shieldCheck" className="h-4 w-4" /></Link>
@@ -364,14 +364,19 @@ export function PaymentStatus({ s }: { s: Session }) {
         <Card glass className="text-center lg:col-span-3">
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-fg-dim">Pay {t.merchantName}</div>
           <div className="tabular mt-2 text-4xl font-semibold tracking-tight">{pkr(t.tx.amountPaisa)}</div>
-          <div className="mt-3 flex justify-center gap-2"><Badge s={t.syncedAt ? t.status : 'SYNC_PENDING'} />{t.syncedAt && <Badge s={t.settlement} />}</div>
+          <div className="mt-3 flex justify-center gap-2"><Badge s={cust.displayStatus(t)} />{t.syncedAt && <Badge s={t.settlement} />}</div>
           {!t.syncedAt && <p className="mt-4 text-sm text-fg-muted">Show this QR to the merchant to scan.</p>}
-          <div className="mt-6">{t.qr && <QR value={t.qr} size={300} />}</div>
-          {t.reason && <div className="mt-4 text-left"><Alert kind="error">{t.reason}</Alert></div>}
+          {t.status === 'VOIDED' ? (
+            <p className="mt-6 text-sm text-fg-muted">This payment was released. Its QR code is no longer shown.</p>
+          ) : (
+            <div className="mt-6">{t.qr && <QR value={t.qr} size={300} />}</div>
+          )}
+          {t.reason && <div className="mt-4 text-left"><Alert kind={t.status === 'VOIDED' ? 'info' : 'error'}>{t.reason}</Alert></div>}
         </Card>
         <div className="space-y-4 lg:col-span-2">
           <Link to={`/c/proof/${t.txId}`}><Btn icon="shieldCheck">View payment proof</Btn></Link>
-          {t.qr && <CopyBox text={t.qr} label="Copy payment code" />}
+          <ReleaseCard s={s} t={t} onChange={setT} />
+          {t.qr && t.status !== 'VOIDED' && <CopyBox text={t.qr} label="Copy payment code" />}
           <Card>
             <div className="divide-y divide-ink-700/70">
               <KV k="Transaction" v={t.txId} />
@@ -379,6 +384,7 @@ export function PaymentStatus({ s }: { s: Session }) {
               <KV k="Created" v={new Date(t.createdAt).toLocaleString()} />
               <KV k="Expires" v={new Date(t.tx.expiry).toLocaleString()} />
               <KV k="Synced" v={t.syncedAt ? new Date(t.syncedAt).toLocaleString() : 'Not yet — uploads when online'} mono={false} />
+              {t.releasedAt && <KV k="Hold released" v={new Date(t.releasedAt).toLocaleString()} mono={false} />}
             </div>
           </Card>
           <Link to="/c"><Btn variant="secondary">Done</Btn></Link>
@@ -388,11 +394,60 @@ export function PaymentStatus({ s }: { s: Session }) {
   );
 }
 
+/** Lets the customer release the allowance hold of a payment that no merchant claimed before it expired. */
+function ReleaseCard({ s, t, onChange }: { s: Session; t: LocalTx; onChange: (t: LocalTx) => void }) {
+  const online = useOnline();
+  const [now, setNow] = useState(Date.now());
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    db.getClockOffset().then(setOffset);
+    const i = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(i);
+  }, []);
+  if (!cust.canRelease(t)) return null;
+  const rejected = t.status === 'REJECTED';
+  const at = cust.releasableAt(t);
+  const ready = rejected || now + offset >= at.getTime();
+  const release = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      const next = await cust.releaseHold(s, t.txId);
+      onChange(next);
+      toast(`${pkr(t.tx.amountPaisa)} returned to your offline allowance`, 'success');
+    } catch (e: any) {
+      setErr(e.message);
+      const fresh = (await db.listTxs()).find((x) => x.txId === t.txId);
+      if (fresh) onChange(fresh);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card>
+      <SectionTitle>Allowance hold</SectionTitle>
+      <p className="text-xs leading-relaxed text-fg-muted">
+        {rejected
+          ? 'The backend rejected this payment, so it was never charged. You can return the amount to your offline allowance.'
+          : <>{pkr(t.tx.amountPaisa)} is held from your offline allowance until a merchant claims this payment. If the merchant never accepted it, you can release the hold after the QR expires{ready ? '.' : <> — available from <span className="tabular text-fg">{new Date(at.getTime() - offset).toLocaleTimeString()}</span>.</>}</>}
+      </p>
+      <div className="mt-3">
+        <Btn variant="secondary" icon="refresh" disabled={!ready || !online || busy} onClick={release}>
+          {busy ? 'Releasing…' : !ready ? 'Release available after expiry' : !online ? 'Go online to release' : 'Release hold'}
+        </Btn>
+      </div>
+      {err && <div className="mt-3"><Alert kind="error">{err}</Alert></div>}
+    </Card>
+  );
+}
+
 /* ------------------------------------------------------------------ history / sync / proof */
 
 export function CustomerHistory({ s }: { s: Session }) {
   const { txs, loaded } = useCustomerData(s);
-  const total = txs.reduce((a, t) => a + t.tx.amountPaisa, 0);
+  const total = txs.filter((t) => !t.releasedAt && t.status !== 'REJECTED' && t.status !== 'VOIDED').reduce((a, t) => a + t.tx.amountPaisa, 0);
   return (
     <Shell role="customer" session={s} title="Transaction history" back="/c">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -430,7 +485,7 @@ export function CustomerSync({ s }: { s: Session }) {
               <li key={t.txId} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <Link to={`/c/proof/${t.txId}`} className="font-mono text-fg-muted hover:text-volt">{t.txId.slice(0, 16)}…</Link>
                 <span className="tabular font-semibold">{pkr(t.tx.amountPaisa)}</span>
-                <span className="flex gap-1"><Badge s={t.syncedAt ? t.status : 'SYNC_PENDING'} />{t.syncedAt && <Badge s={t.settlement} />}</span>
+                <span className="flex gap-1"><Badge s={cust.displayStatus(t)} />{t.syncedAt && <Badge s={t.settlement} />}</span>
               </li>
             ))}
           </ul>

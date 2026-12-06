@@ -101,5 +101,32 @@ export function readToken(token: string): any | null {
   if (!body || !mac) return null;
   const expected = crypto.createHmac('sha256', SECRET()).update(body).digest('base64url');
   if (expected.length !== mac.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(mac))) return null;
-  return JSON.parse(Buffer.from(body, 'base64url').toString());
+  let payload: any;
+  try {
+    payload = JSON.parse(Buffer.from(body, 'base64url').toString());
+  } catch {
+    return null;
+  }
+  // Tokens without `exp` (customer/merchant sessions) keep working exactly as before.
+  if (typeof payload?.exp === 'number' && Date.now() > payload.exp) return null;
+  return payload;
+}
+
+/**
+ * Back-office password. Must be configured via ADMIN_PASSWORD in production (Vercel).
+ * Local development falls back to a documented dev-only value so tests can run without extra setup.
+ */
+export function adminPassword(): string | null {
+  if (process.env.ADMIN_PASSWORD) return process.env.ADMIN_PASSWORD;
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') return null;
+  return 'admin-dev-only';
+}
+
+/** Short fingerprint of the admin password embedded in admin tokens: rotating the password revokes old tokens. */
+export const adminPasswordTag = (pw: string) => sha256('offlinepay-admin:' + pw).slice(0, 16);
+
+export function safeEqual(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
 }

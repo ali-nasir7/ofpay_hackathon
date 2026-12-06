@@ -31,7 +31,7 @@ export interface ProofCheck {
 
 export interface ServerTx {
   id: string;
-  status: 'RECONCILED' | 'REJECTED' | 'DISPUTED';
+  status: 'RECONCILED' | 'REJECTED' | 'DISPUTED' | 'SYNC_PENDING' | 'VOIDED';
   settlement: string;
   reason?: string | null;
   customerSynced: boolean;
@@ -81,12 +81,16 @@ const REASON_STEP: Record<string, ServerStep> = {
   'Transaction created outside allowance validity window': 'window',
   'Invalid expiry': 'window',
   'Aggregate spending exceeds allowance (possible double-spend)': 'amount',
+  'Merchant receipt arrived after the customer released the hold; allowance no longer covers it': 'amount',
 };
 const CONFLICT_REASON = 'Conflicting record for same transaction ID';
 
 function serverStepState(server: ServerTx | undefined, step: ServerStep): CheckState {
   if (!server) return 'notrun';
-  if (server.status === 'RECONCILED') return 'pass';
+  // A hold (SYNC_PENDING) is only placed after every backend check passed.
+  if (server.status === 'RECONCILED' || server.status === 'SYNC_PENDING') return 'pass';
+  // A release verifies the customer's signature and allowance binding; time/amount checks are not re-run.
+  if (server.status === 'VOIDED') return step === 'allowance' || step === 'customerSig' || step === 'binding' ? 'pass' : 'na';
   if (server.reason === CONFLICT_REASON) return 'na'; // original outcome was superseded by the conflict flag
   const failed = server.reason ? REASON_STEP[server.reason] : undefined;
   if (!failed) return 'na';
@@ -114,7 +118,9 @@ interface StageInput {
 
 function buildStages(i: StageInput): Stage[] {
   const s = i.server;
-  const failed = s && s.status !== 'RECONCILED';
+  const held = s?.status === 'SYNC_PENDING';
+  const voided = s?.status === 'VOIDED';
+  const failed = s && s.status !== 'RECONCILED' && !held && !voided;
   return [
     {
       key: 'created', title: 'Payment created', state: 'done', at: i.createdAt ?? i.signedAt,
@@ -138,15 +144,20 @@ function buildStages(i: StageInput): Stage[] {
       state: s ? (failed ? 'failed' : 'done') : 'pending',
       at: s ? i.serverAt ?? s.createdAt : undefined,
       detail: s
-        ? failed ? `Backend re-verification flagged this record: ${s.reason ?? s.status}.` : 'Backend re-verified signatures, allowance binding, validity window, duplicates and aggregate spend.'
+        ? failed ? `Backend re-verification flagged this record: ${s.reason ?? s.status}.`
+          : held ? 'Backend re-verified the customer’s record and placed a hold on the amount. Settlement waits for the merchant’s receipt.'
+          : voided ? 'Backend verified the customer’s signature and recorded the release of the hold.'
+          : 'Backend re-verified signatures, allowance binding, validity window, duplicates and aggregate spend.'
         : 'Not reached yet.',
     },
     {
       key: 'final', title: 'Synchronized & reconciled',
-      state: s ? (s.status === 'RECONCILED' ? 'done' : 'failed') : 'pending',
+      state: s ? (s.status === 'RECONCILED' ? 'done' : held ? 'current' : 'failed') : 'pending',
       at: s?.status === 'RECONCILED' ? s.updatedAt : undefined,
       detail: s
         ? s.status === 'RECONCILED' ? `Reconciled. Settlement: ${s.settlement === 'SETTLED_SIMULATED' ? 'simulated settlement completed (no real bank)' : s.settlement}.`
+          : held ? 'Amount on hold — not settled until the merchant’s receipt reaches the backend.'
+          : voided ? 'Released — not settled. No merchant claimed this payment before it expired; the amount returned to the allowance.'
           : s.status === 'DISPUTED' ? 'Conflict detected — held for review, not settled.' : 'Rejected — not settled.'
         : 'Only shown as complete once the backend confirms reconciliation.',
     },
@@ -216,7 +227,7 @@ export async function proofForCustomer(s: Session, t: LocalTx): Promise<ProofMod
 
   return {
     viewer: 'customer', tx, sigPreview: sigPreview(t.sig), merchantName: t.merchantName,
-    headline: status ?? 'SYNC_PENDING', settlement: server?.settlement ?? (t.syncedAt ? t.settlement : 'PENDING'),
+    headline: status === 'SYNC_PENDING' && t.syncedAt ? 'AWAITING_MERCHANT' : status ?? 'SYNC_PENDING', settlement: server?.settlement ?? (t.syncedAt ? t.settlement : 'PENDING'),
     reason: server?.reason ?? t.reason, server, serverLookup: lookup, checks,
     stages: buildStages({ createdAt: t.createdAt, signedAt: tx.timestamp, customerSigOk: custOk, merchantVerified, uploadedAt: t.syncedAt, server }),
   };
@@ -299,7 +310,7 @@ export function proofForAdmin(t: ServerTx & { payload: TxPayload; signature: str
 
   return {
     viewer: 'admin', tx: t.payload, sigPreview: sigPreview(t.signature),
-    headline: t.status, settlement: t.settlement, reason: t.reason ?? undefined, server: t, serverLookup: 'found', checks,
+    headline: t.status === 'SYNC_PENDING' ? 'AWAITING_MERCHANT' : t.status, settlement: t.settlement, reason: t.reason ?? undefined, server: t, serverLookup: 'found', checks,
     stages: buildStages({
       signedAt: t.payload.timestamp, server: t, uploadedAt: firstUpload, serverAt: t.createdAt,
       merchantVerified: t.merchantSynced
@@ -314,7 +325,7 @@ function syncCheck(server: ServerTx | undefined, lookup: ProofModel['serverLooku
     const both = server.customerSynced && server.merchantSynced;
     return {
       label: 'Synchronization & reconciliation',
-      state: server.status === 'RECONCILED' ? 'pass' : 'fail',
+      state: server.status === 'RECONCILED' ? 'pass' : server.status === 'SYNC_PENDING' ? 'notrun' : server.status === 'VOIDED' ? 'na' : 'fail',
       source: 'Backend record',
       detail: `${server.status}${server.reason ? ' — ' + server.reason : ''} · customer ${server.customerSynced ? '✓' : '—'} / merchant ${server.merchantSynced ? '✓' : '—'}${both ? ' (both confirmed)' : ''}`,
     };

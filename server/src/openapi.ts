@@ -36,10 +36,25 @@ export const openapi = {
     },
     '/api/merchants/register': { post: { summary: 'Register merchant', requestBody: json(), responses: ok } },
     '/api/merchant/profile': { get: { summary: 'Merchant profile + simulated settled balance', security: bearer, responses: ok } },
-    '/api/sync/transactions': { post: { summary: 'Customer uploads signed transactions (idempotent)', security: bearer, requestBody: json(), responses: ok } },
-    '/api/sync/receipts': { post: { summary: 'Merchant uploads verified receipts (idempotent)', security: bearer, requestBody: json(), responses: ok } },
+    '/api/sync/transactions': { post: { summary: 'Customer uploads signed transactions (idempotent). Without a merchant receipt the amount is only HELD (status SYNC_PENDING).', security: bearer, requestBody: json(), responses: ok } },
+    '/api/sync/receipts': { post: { summary: 'Merchant uploads verified receipts (idempotent). The merchant receipt settles the payment (simulated).', security: bearer, requestBody: json(), responses: ok } },
+    '/api/transactions/release': {
+      post: {
+        summary: 'Customer releases the hold of a payment no merchant claimed (allowed 2 min after the payment QR expired)',
+        security: bearer,
+        requestBody: json({ type: 'object', required: ['tx', 'sig'], properties: { tx: { type: 'object' }, sig: { type: 'string' } } }),
+        responses: { 200: { description: 'Released (status VOIDED)' }, 409: { description: 'Not expired yet, already claimed by the merchant, or under review' } },
+      },
+    },
     '/api/transactions': { get: { summary: 'Transaction history for caller', security: bearer, responses: ok } },
-    '/api/reconciliation': { get: { summary: 'Back-office reconciliation view (demo, unauthenticated)', responses: ok } },
-    '/api/demo/reset': { post: { summary: 'Reset demo data', responses: ok } },
+    '/api/admin/login': {
+      post: {
+        summary: 'Back-office login (password from ADMIN_PASSWORD). Returns an admin token valid for 8 hours. Rate limited.',
+        requestBody: json({ type: 'object', required: ['password'], properties: { password: { type: 'string' } } }),
+        responses: { 200: { description: 'OK' }, 401: { description: 'Invalid password' }, 429: { description: 'Too many attempts' }, 503: { description: 'Not configured' } },
+      },
+    },
+    '/api/reconciliation': { get: { summary: 'Back-office reconciliation view (admin token required)', security: bearer, responses: { 200: { description: 'OK' }, 401: { description: 'Admin authentication required' } } } },
+    '/api/demo/reset': { post: { summary: 'Reset demo activity (admin token required). Never deletes or modifies accounts/credentials.', security: bearer, responses: { 200: { description: 'OK' }, 401: { description: 'Admin authentication required' } } } },
   },
 };

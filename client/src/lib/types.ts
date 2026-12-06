@@ -63,7 +63,7 @@ export interface PaymentQR {
   alSig: string;
 }
 
-export type TxStatus = 'CREATED' | 'OFFLINE_VERIFIED' | 'SYNC_PENDING' | 'RECONCILED' | 'REJECTED' | 'DISPUTED';
+export type TxStatus = 'CREATED' | 'OFFLINE_VERIFIED' | 'SYNC_PENDING' | 'RECONCILED' | 'REJECTED' | 'DISPUTED' | 'VOIDED';
 
 export interface LocalTx {
   txId: string;
@@ -76,6 +76,8 @@ export interface LocalTx {
   reason?: string;
   createdAt: string;
   syncedAt?: string;
+  /** Set when the hold was released and the amount returned to the local allowance. */
+  releasedAt?: string;
 }
 
 export interface Receipt {

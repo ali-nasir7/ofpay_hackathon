@@ -55,7 +55,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     throw new Error(`Server unreachable (${getApiBase() || 'same origin'})`);
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, data });
   return data as T;
 }
 

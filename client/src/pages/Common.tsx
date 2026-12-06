@@ -11,6 +11,7 @@ import { registerDeviceKey, fetchWallet } from '../lib/customer';
 import { provisionIssuerKey } from '../lib/merchant';
 import { api, getApiBase, pkr, setApiBase } from '../lib/net';
 import { proofForAdmin } from '../lib/proof';
+import { adminLogin, clearAdminToken, getAdminToken, isAuthError } from '../lib/admin';
 import type { Role, Session } from '../lib/types';
 
 const REPO = 'https://github.com/ali-nasir7/ofpay_hackathon';
@@ -161,7 +162,7 @@ export function Landing() {
           <div className="relative mt-8 grid gap-4 md:grid-cols-3">
             <DemoCard to="/c" icon="wallet" title="Customer wallet" cred="ali / demo123" desc="Reserve an allowance, scan, sign and pay." primary />
             <DemoCard to="/m" icon="store" title="Merchant POS" cred="restaurant / demo123" desc="Request, scan and verify payments offline." />
-            <DemoCard to="/admin" icon="activity" title="Back office" cred="No login required" desc="Reconciliation, conflicts and sync log." />
+            <DemoCard to="/admin" icon="activity" title="Back office" cred="Admin password required" desc="Reconciliation, conflicts and sync log." />
           </div>
           <p className="relative mt-6 text-xs text-fg-dim">Tip: open customer and merchant in two windows, then click the connectivity pill to simulate going offline.</p>
         </div>
@@ -396,7 +397,53 @@ function AdminFrame({ children, title, back }: { children: ReactNode; title: str
   );
 }
 
+/** Only one side has synced and the record still needs the other side (released/rejected records need nothing). */
+const isAwaiting = (t: any) => !(t.customerSynced && t.merchantSynced) && t.status !== 'VOIDED' && t.status !== 'REJECTED';
+
+/** Requires an admin session (password checked by the backend) before rendering back-office pages. */
+function AdminGate({ title, back, children }: { title: string; back?: string; children: (token: string, signOut: () => void) => ReactNode }) {
+  const [token, setToken] = useState<string | null>(getAdminToken);
+  const [password, setPassword] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const signOut = useCallback(() => { clearAdminToken(); setToken(null); }, []);
+  if (token) return <>{children(token, signOut)}</>;
+  const submit = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      setToken(await adminLogin(password));
+      setPassword('');
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <AdminFrame title={title} back={back}>
+      <Card glass className="mx-auto mt-6 w-full max-w-sm !p-7">
+        <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-ink-600 bg-ink-800"><Icon name="shield" /></span>
+        <h1 className="mt-5 text-2xl font-semibold tracking-tight">Back office sign-in</h1>
+        <p className="mt-1 text-sm text-fg-muted">Reconciliation data and demo reset are restricted to operators.</p>
+        <form className="mt-6 space-y-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-fg-muted">Admin password</span>
+            <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="current-password" aria-label="Admin password" className="field" />
+          </label>
+          {err && <Alert kind="error">{err}</Alert>}
+          <div className="pt-1"><Btn type="submit" disabled={busy || !password} icon="arrowRight">{busy ? 'Checking…' : 'Unlock back office'}</Btn></div>
+        </form>
+      </Card>
+    </AdminFrame>
+  );
+}
+
 export function Backoffice() {
+  return <AdminGate title="Reconciliation console">{(token, signOut) => <BackofficeConsole token={token} signOut={signOut} />}</AdminGate>;
+}
+
+function BackofficeConsole({ token, signOut }: { token: string; signOut: () => void }) {
   const nav = useNavigate();
   const [data, setData] = useState<RecData | null>(null);
   const [err, setErr] = useState('');
@@ -405,7 +452,9 @@ export function Backoffice() {
   const [sel, setSel] = useState<any | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const load = useCallback(() => api<RecData>('/api/reconciliation').then((d) => { setData(d); setErr(''); }).catch((e) => setErr(e.message)), []);
+  const load = useCallback(() => api<RecData>('/api/reconciliation', { token })
+    .then((d) => { setData(d); setErr(''); })
+    .catch((e) => (isAuthError(e) ? signOut() : setErr(e.message))), [token, signOut]);
   useEffect(() => {
     load();
     const i = setInterval(load, 4000);
@@ -414,7 +463,7 @@ export function Backoffice() {
 
   const reset = async () => {
     try {
-      await api('/api/demo/reset', { method: 'POST', body: {} });
+      await api('/api/demo/reset', { method: 'POST', body: {}, token });
       await db.wipeRole('customer');
       await db.wipeRole('merchant');
       await db.clearSession('customer');
@@ -423,6 +472,7 @@ export function Backoffice() {
       setConfirmReset(false);
       load();
     } catch (e: any) {
+      if (isAuthError(e)) return signOut();
       setErr(e.message);
     }
   };
@@ -431,14 +481,14 @@ export function Backoffice() {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return txs.filter((t) => {
-      if (status === 'AWAITING' ? t.customerSynced && t.merchantSynced : status !== 'ALL' && t.status !== status) return false;
+      if (status === 'AWAITING' ? !isAwaiting(t) : status !== 'ALL' && t.status !== status) return false;
       return !needle || [t.id, t.customerId, t.merchantId, t.reason ?? ''].some((v: string) => v.toLowerCase().includes(needle));
     });
   }, [txs, q, status]);
 
   const reconciledVol = txs.filter((t) => t.status === 'RECONCILED').reduce((a, t) => a + t.amountPaisa, 0);
-  const awaiting = txs.filter((t) => !(t.customerSynced && t.merchantSynced)).length;
-  const issues = txs.filter((t) => t.status !== 'RECONCILED').length;
+  const awaiting = txs.filter(isAwaiting).length;
+  const issues = txs.filter((t) => t.status === 'REJECTED' || t.status === 'DISPUTED').length;
 
   return (
     <AdminFrame title="Reconciliation console">
@@ -464,6 +514,8 @@ export function Backoffice() {
                 { k: 'RECONCILED', v: data.summary.byStatus.RECONCILED ?? 0, c: '#38d6f0' },
                 { k: 'DISPUTED', v: data.summary.byStatus.DISPUTED ?? 0, c: '#f59e0b' },
                 { k: 'REJECTED', v: data.summary.byStatus.REJECTED ?? 0, c: '#ef4444' },
+                { k: 'SYNC_PENDING', v: data.summary.byStatus.SYNC_PENDING ?? 0, c: '#c6f432' },
+                { k: 'VOIDED', v: data.summary.byStatus.VOIDED ?? 0, c: '#66738c' },
               ]} />
             </Card>
             <Card className="lg:col-span-2">
@@ -572,7 +624,10 @@ export function Backoffice() {
               Software-only offline payments cannot prevent double-spending globally while devices are disconnected. Overspend is bounded by the reserved
               allowance and surfaces here as a conflict after sync. No real bank is involved.
             </p>
-            <div className="w-full sm:w-56"><Btn variant="danger" icon="refresh" onClick={() => setConfirmReset(true)}>Reset demo data</Btn></div>
+            <div className="flex w-full flex-col gap-2 sm:w-56">
+              <Btn variant="danger" icon="refresh" onClick={() => setConfirmReset(true)}>Reset demo data</Btn>
+              <Btn variant="ghost" icon="logout" onClick={signOut}>Sign out of back office</Btn>
+            </div>
           </div>
         </>
       )}
@@ -601,7 +656,7 @@ export function Backoffice() {
       </Modal>
 
       <Modal open={confirmReset} onClose={() => setConfirmReset(false)} title="Reset demo data?">
-        <p className="text-sm text-fg-muted">This resets all OfflinePay demo records on the server (Ali back to PKR 10,000) and clears local data in this browser. Other devices keep their local data until they log out.</p>
+        <p className="text-sm text-fg-muted">This clears demo transactions, allowances and the sync log on the server and restores demo balances (Ali back to PKR 10,000). Accounts and login credentials are not changed. Local data in this browser is cleared; other devices keep theirs until they log out.</p>
         <div className="mt-5 grid grid-cols-2 gap-3">
           <Btn variant="secondary" onClick={() => setConfirmReset(false)}>Cancel</Btn>
           <Btn variant="danger" onClick={reset}>Reset</Btn>
@@ -636,7 +691,7 @@ function Donut({ data }: { data: { k: string; v: number; c: string }[] }) {
         {data.map((d) => (
           <li key={d.k} className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-sm" style={{ background: d.c }} />
-            <span className="text-fg-muted">{d.k === 'DISPUTED' ? 'Conflict' : d.k[0] + d.k.slice(1).toLowerCase()}</span>
+            <span className="text-fg-muted">{({ DISPUTED: 'Conflict', SYNC_PENDING: 'Held · awaiting merchant', VOIDED: 'Released' } as Record<string, string>)[d.k] ?? d.k[0] + d.k.slice(1).toLowerCase()}</span>
             <span className="tabular ml-auto pl-4 font-semibold">{d.v}</span>
           </li>
         ))}
@@ -683,12 +738,21 @@ function HourBars({ txs }: { txs: any[] }) {
 }
 
 export function AdminProof() {
+  return <AdminGate title="Payment proof" back="/admin">{(token, signOut) => <AdminProofView token={token} signOut={signOut} />}</AdminGate>;
+}
+
+function AdminProofView({ token, signOut }: { token: string; signOut: () => void }) {
   const { txId } = useParams();
   const load = useCallback(async () => {
-    const d = await api<RecData>('/api/reconciliation');
-    const t = d.transactions.find((x) => x.id === txId);
-    return t ? proofForAdmin(t, d.events) : null;
-  }, [txId]);
+    try {
+      const d = await api<RecData>('/api/reconciliation', { token });
+      const t = d.transactions.find((x) => x.id === txId);
+      return t ? proofForAdmin(t, d.events) : null;
+    } catch (e) {
+      if (isAuthError(e)) signOut();
+      throw e;
+    }
+  }, [txId, token, signOut]);
   return (
     <AdminFrame title="Payment proof" back="/admin">
       <TrustLens load={load} />
