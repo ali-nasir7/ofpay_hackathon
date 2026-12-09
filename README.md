@@ -15,6 +15,12 @@ offlinepay/
     test/                 crypto-interop (no DB) + e2e (live API)
 ```
 
+## Brand and docs
+
+- [docs/BRAND.md](docs/BRAND.md): "The Relay" identity, logo concepts, colour, type, usage rules. Assets are in [brand/](brand) (SVG and PNG).
+- [docs/FEATURES.md](docs/FEATURES.md): features, routes, store QR and what a no-scan flow can and can't do, device PIN.
+- [docs/TESTING.md](docs/TESTING.md): test results. Screenshots are in [docs/screenshots/](docs/screenshots).
+
 ## Live deployment
 
 | What | URL |
@@ -26,7 +32,7 @@ offlinepay/
 | API docs | https://ofpay-hackathon.vercel.app/api/docs |
 
 Hosted on Vercel (static client + Express API as a serverless function in `api/index.js`), with a Neon Postgres database connected through the Vercel marketplace.
-Required env vars on Vercel: `DATABASE_URL` / `POSTGRES_PRISMA_URL` (set by Neon), `ISSUER_PRIVATE_JWK`, `SESSION_SECRET`.
+Required env vars on Vercel: `DATABASE_URL` / `POSTGRES_PRISMA_URL` (set by Neon), `ISSUER_PRIVATE_JWK`, `SESSION_SECRET`, `ADMIN_PASSWORD` (back-office login).
 Redeploy with `npx vercel deploy --prod` from the repo root. Migrations: `DATABASE_URL=<unpooled url> npx prisma migrate deploy` in `server/`.
 
 **Android APK:** `cd client; npm run apk`, which builds against `VITE_API_BASE` in `client/.env.android` (currently the Vercel URL). The server address can also be changed in-app on the home screen.

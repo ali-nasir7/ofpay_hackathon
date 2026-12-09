@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Logout } from '../Common';
@@ -7,6 +7,7 @@ import {
 } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { TrustLens } from '../../components/TrustLens';
+import { PinSheet } from '../../components/PinPad';
 import * as cust from '../../lib/customer';
 import * as db from '../../lib/db';
 import { OfflineError, pkr, useOnline } from '../../lib/net';
@@ -69,7 +70,7 @@ export function CustomerDashboard({ s }: { s: Session }) {
             <div className="pointer-events-none absolute -bottom-24 left-10 h-56 w-56 rounded-full bg-aqua/10 blur-3xl" aria-hidden />
             <div className="relative">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-fg-dim">Wallet balance</span>
+                <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-fg-dim">Available balance</span>
                 <span className="font-mono text-[11px] text-fg-dim">PKR</span>
               </div>
               <div className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
@@ -105,6 +106,15 @@ export function CustomerDashboard({ s }: { s: Session }) {
           </Card>
         </Reveal>
       </div>
+
+      <Reveal delay={0.04}>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Total funds" value={wallet ? pkr(wallet.balancePaisa + wallet.reservedPaisa) : '—'} hint="Available + reserved" />
+          <Stat label="Reserved for offline" value={wallet ? pkr(wallet.reservedPaisa) : '—'} tone="aqua" hint="Locked by the issuer" />
+          <Stat label="Offline limit left" value={off ? pkr(off.remainingPaisa) : '—'} tone="green" hint="Payable with no internet" />
+          <Stat label="Pending sync" value={pending} tone={pending ? 'amber' : 'green'} hint={pending ? 'Uploads when online' : 'All uploaded'} />
+        </div>
+      </Reveal>
 
       {err && <Alert kind="error">{err}</Alert>}
       {syncMsg && <Alert kind="success">{syncMsg}</Alert>}
@@ -276,7 +286,7 @@ export function CustomerScan({ s }: { s: Session }) {
     <Shell role="customer" session={s} title="Scan merchant QR" back="/c">
       <div className="mx-auto max-w-lg">
         <Card>
-          <Scanner hint="Point your camera at the merchant's payment-request QR. Works offline." onResult={(t) => {
+          <Scanner hint="Point your camera at the merchant's store QR or payment request. Works offline." onResult={(t) => {
             try {
               const req = cust.parseMerchantQR(t);
               nav('/c/confirm', { state: req });
@@ -305,7 +315,12 @@ export function CustomerConfirm({ s }: { s: Session }) {
 
   const paisa = Math.round(Number(amount) * 100);
   const over = off ? paisa > off.remainingPaisa : false;
+  const [pinOpen, setPinOpen] = useState(false);
+  const signing = useRef(false);
   const pay = async () => {
+    if (signing.current) return; // one signature per authorization
+    signing.current = true;
+    setPinOpen(false);
     setBusy(true);
     setErr('');
     try {
@@ -314,6 +329,7 @@ export function CustomerConfirm({ s }: { s: Session }) {
     } catch (e: any) {
       setErr(e.message);
       setBusy(false);
+      signing.current = false;
     }
   };
   return (
@@ -324,9 +340,11 @@ export function CustomerConfirm({ s }: { s: Session }) {
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-volt text-lg font-bold text-ink-950">{req.merchantName[0]}</div>
             <div className="min-w-0">
               <div className="truncate font-semibold">{req.merchantName}</div>
-              <div className="truncate font-mono text-[11px] text-fg-dim">{req.merchantId} · {req.requestId}</div>
+              <div className="truncate font-mono text-[11px] text-fg-dim">{req.merchantId}{req.requestId ? ` · ${req.requestId}` : ''}</div>
             </div>
-            <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-fg-dim"><Icon name="clock" className="h-3.5 w-3.5" />{new Date(req.expiresAt).toLocaleTimeString()}</span>
+            <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-fg-dim">
+              {req.static ? <><Icon name="store" className="h-3.5 w-3.5" />Store QR</> : <><Icon name="clock" className="h-3.5 w-3.5" />{req.expiresAt ? new Date(req.expiresAt).toLocaleTimeString() : ''}</>}
+            </span>
           </div>
           <label htmlFor="pay-amt" className="mt-6 block text-xs font-medium text-fg-muted">Amount (PKR)</label>
           <input id="pay-amt" value={amount} disabled={!!req.amountPaisa} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" autoFocus
@@ -338,10 +356,11 @@ export function CustomerConfirm({ s }: { s: Session }) {
           {over && <div className="mt-3"><Alert kind="error">Amount exceeds your remaining offline allowance.</Alert></div>}
           {err && <div className="mt-3"><Alert kind="error">{err}</Alert></div>}
           <div className="mt-5">
-            <Btn onClick={pay} disabled={busy || over || !(paisa > 0)} icon="key">{busy ? 'Signing…' : `Sign & pay ${paisa > 0 ? pkr(paisa) : ''}`}</Btn>
+            <Btn onClick={() => setPinOpen(true)} disabled={busy || over || !(paisa > 0)} icon="key">{busy ? 'Signing…' : `Sign & pay ${paisa > 0 ? pkr(paisa) : ''}`}</Btn>
           </div>
-          <p className="mt-3 text-center text-[11px] text-fg-dim">Signed on-device with ECDSA P-256. Your private key never leaves this device.</p>
+          <p className="mt-3 text-center text-[11px] text-fg-dim">Authorized with your device PIN, signed on-device with ECDSA P-256. Your private key never leaves this device.</p>
         </Card>
+        <PinSheet open={pinOpen} onClose={() => setPinOpen(false)} onAuthorized={pay} title={`Authorize ${pkr(paisa)} to ${req.merchantName}`} />
       </div>
     </Shell>
   );

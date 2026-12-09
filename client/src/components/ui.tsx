@@ -27,18 +27,8 @@ export function RequireSession({ role, children }: { role: Role; children: (s: S
 
 /* ------------------------------------------------------------------ brand */
 
-export function Logo({ size = 32, withText = true }: { size?: number; withText?: boolean }) {
-  return (
-    <span className="inline-flex items-center gap-2.5">
-      <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden>
-        <rect width="40" height="40" rx="11" fill="#0e172c" stroke="rgb(255 255 255 / 0.1)" />
-        <path d="M12 20a8 8 0 1 1 16 0a8 8 0 1 1-16 0z" fill="none" stroke="#c6f432" strokeWidth="3" />
-        <path d="M16.6 20.2l2.4 2.4 4.6-5" fill="none" stroke="#f4f7fb" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      {withText && <span className="text-[15px] font-semibold tracking-tight text-fg">Offline<span className="text-volt">Pay</span></span>}
-    </span>
-  );
-}
+import { Logo, Mark } from './brand';
+export { Logo, Mark };
 
 /* ------------------------------------------------------------------ feedback */
 
@@ -51,8 +41,8 @@ export function Spinner({ label }: { label?: string }) {
   );
 }
 
-export function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`skeleton rounded-xl ${className}`} aria-hidden />;
+export function Skeleton({ className = '', style }: { className?: string; style?: React.CSSProperties }) {
+  return <div className={`skeleton rounded-xl ${className}`} style={style} aria-hidden />;
 }
 
 export function Alert({ kind, children }: { kind: 'error' | 'info' | 'warn' | 'success'; children: ReactNode }) {
@@ -200,14 +190,14 @@ const NAV: Record<Role, { label: string; to: string; icon: IconName }[]> = {
     { label: 'Pay', to: '/c/scan', icon: 'scan' },
     { label: 'Allowance', to: '/c/allowance', icon: 'shield' },
     { label: 'History', to: '/c/history', icon: 'list' },
-    { label: 'Sync', to: '/c/sync', icon: 'sync' },
+    { label: 'Account', to: '/c/settings', icon: 'user' },
   ],
   merchant: [
     { label: 'Home', to: '/m', icon: 'home' },
     { label: 'Receive', to: '/m/receive', icon: 'qr' },
     { label: 'Scan', to: '/m/scan', icon: 'scan' },
     { label: 'History', to: '/m/history', icon: 'list' },
-    { label: 'Sync', to: '/m/sync', icon: 'sync' },
+    { label: 'Account', to: '/m/settings', icon: 'user' },
   ],
 };
 
@@ -393,7 +383,7 @@ export function CopyButton({ text, label = 'Copy', className = '' }: { text: str
   );
 }
 
-export function QR({ value, size = 280 }: { value: string; size?: number }) {
+export function QR({ value, size = 280, alt = 'Payment QR code' }: { value: string; size?: number; alt?: string }) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     QRCode.toDataURL(value, { errorCorrectionLevel: 'L', margin: 1, width: size * 2, color: { dark: '#04070e', light: '#ffffff' } })
@@ -403,10 +393,10 @@ export function QR({ value, size = 280 }: { value: string; size?: number }) {
   return url ? (
     <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} className="relative mx-auto w-fit">
       <div className="absolute -inset-3 rounded-[1.6rem] bg-gradient-to-br from-volt/30 via-transparent to-aqua/25 blur-xl" aria-hidden />
-      <img src={url} width={size} height={size} alt="Payment QR code" className="relative rounded-2xl bg-white p-3" style={{ maxWidth: '100%', height: 'auto' }} />
+      <img src={url} width={size} height={size} alt={alt} className="relative rounded-2xl bg-white p-3" style={{ maxWidth: '100%', height: 'auto' }} />
     </motion.div>
   ) : (
-    <Skeleton className="mx-auto h-64 w-64" />
+    <Skeleton className="mx-auto rounded-2xl" style={{ width: size, height: size, maxWidth: '100%' }} />
   );
 }
 

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Logout } from '../Common';
 import {
-  Alert, AnimatedNumber, Badge, Btn, Card, CopyBox, Empty, KV, QR, Reveal, Scanner, SectionTitle, Shell, Skeleton, Spinner, Stat, toast,
+  Alert, AnimatedNumber, Badge, Btn, Card, CopyBox, Empty, KV, Mark, QR, Reveal, Scanner, SectionTitle, Shell, Skeleton, Spinner, Stat, toast,
 } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { TrustLens } from '../../components/TrustLens';
@@ -100,6 +100,13 @@ export function MerchantDashboard({ s }: { s: Session }) {
           </Card>
         </Reveal>
         <Reveal delay={0.1} className="space-y-5 lg:col-span-2">
+          <Card>
+            <SectionTitle action={<Link to="/m/receive" className="text-xs font-medium text-fg-muted hover:text-fg">Print →</Link>}>Your store QR</SectionTitle>
+            <div className="flex items-center gap-4">
+              <div className="shrink-0"><QR value={JSON.stringify(mer.storeQR(s))} size={112} alt="Store QR code" /></div>
+              <p className="text-xs leading-relaxed text-fg-muted">Permanent — customers scan it and enter the amount. Then scan their payment QR to verify it offline.</p>
+            </div>
+          </Card>
           <StateLegend />
           {perm !== 'granted' && typeof Notification !== 'undefined' && (
             <Btn variant="secondary" icon="bell" onClick={async () => setPerm(await Notification.requestPermission())}>Enable payment notifications</Btn>
@@ -162,18 +169,49 @@ function ReceiptList({ receipts }: { receipts: Receipt[] }) {
 /* ------------------------------------------------------------------ receive / scan */
 
 export function MerchantReceive({ s }: { s: Session }) {
+  const [tab, setTab] = useState<'store' | 'request'>('store');
   const [amount, setAmount] = useState('');
   const [req, setReq] = useState<MerchantRequestQR | null>(null);
+  const store = useMemo(() => JSON.stringify(mer.storeQR(s)), [s]);
   const value = useMemo(() => (req ? JSON.stringify(req) : ''), [req]);
   return (
     <Shell role="merchant" session={s} title="Receive payment" back="/m">
-      <div className="mx-auto max-w-lg">
+      <div className="mx-auto max-w-lg space-y-4">
+        <div className="no-print relative grid grid-cols-2 rounded-xl border border-ink-700 bg-ink-900 p-1 text-sm font-medium" role="tablist" aria-label="QR type">
+          {([['store', 'Store QR', 'store'], ['request', 'Request amount', 'qr']] as const).map(([k, l, i]) => (
+            <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+              className={`relative z-10 flex items-center justify-center gap-2 rounded-lg py-2 transition ${tab === k ? 'text-ink-950' : 'text-fg-muted hover:text-fg'}`}>
+              {tab === k && <motion.span layoutId="recv-tab" className="absolute inset-0 -z-10 rounded-lg bg-volt" transition={{ type: 'spring', damping: 30, stiffness: 400 }} />}
+              <Icon name={i} className="h-4 w-4" />{l}
+            </button>
+          ))}
+        </div>
         <AnimatePresence mode="wait">
-          {!req ? (
+          {tab === 'store' ? (
+            <motion.div key="store" className="space-y-4" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
+              <Card glass className="print-area text-center">
+                <div className="flex items-center justify-center gap-2"><Mark size={22} /><span className="font-display text-sm font-semibold">OfflinePay</span></div>
+                <div className="mt-4 text-[11px] font-semibold uppercase tracking-[0.18em] text-fg-dim">Scan to pay</div>
+                <div className="mt-1 font-display text-2xl font-semibold">{s.profile.name}</div>
+                <div className="mt-6"><QR value={store} size={260} alt="Store QR code" /></div>
+                <div className="mt-4 inline-flex items-center gap-1.5 text-xs text-fg-muted"><Icon name="wifiOff" className="h-3.5 w-3.5 text-volt" />Works without internet · customer enters the amount</div>
+                <div className="mt-1 font-mono text-[11px] text-fg-dim">{s.profile.id}</div>
+              </Card>
+              <div className="no-print grid grid-cols-2 gap-3">
+                <Btn variant="secondary" icon="printer" onClick={() => window.print()}>Print store QR</Btn>
+                <Link to="/m/scan"><Btn icon="scan">Scan payment</Btn></Link>
+              </div>
+              <div className="no-print"><CopyBox text={store} label="Copy store code" /></div>
+              <Alert kind="info">
+                Your store QR never changes — print it once. After the customer signs, <b>scan their payment QR</b>: that hands you the signed proof,
+                which is what lets this device verify the payment with no internet. QR moves data one way per scan, so a payment can&apos;t arrive here unscanned while offline.
+              </Alert>
+            </motion.div>
+          ) : !req ? (
             <motion.div key="form" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
               <Card>
-                <SectionTitle>New payment request</SectionTitle>
-                <p className="-mt-2 text-xs text-fg-muted">Leave the amount empty to let the customer enter it.</p>
+                <SectionTitle>One-off payment request</SectionTitle>
+                <p className="-mt-2 text-xs text-fg-muted">Fix the amount for this sale. The request expires in 10 minutes.</p>
                 <label htmlFor="req-amt" className="mt-5 block text-xs font-medium text-fg-muted">Amount (PKR, optional)</label>
                 <input id="req-amt" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" placeholder="Customer enters"
                   className="field tabular mt-1.5 text-3xl font-semibold" />
@@ -185,9 +223,9 @@ export function MerchantReceive({ s }: { s: Session }) {
               <Card glass className="text-center">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-fg-dim">Scan to pay</div>
                 <div className="mt-1 text-lg font-semibold">{req.merchantName}</div>
-                <div className="tabular text-3xl font-semibold tracking-tight">{req.amountPaisa ? pkr(req.amountPaisa) : 'Any amount'}</div>
+                <div className="tabular font-display text-3xl font-semibold tracking-tight">{req.amountPaisa ? pkr(req.amountPaisa) : 'Any amount'}</div>
                 <div className="mt-6"><QR value={value} size={260} /></div>
-                <div className="mt-4 font-mono text-[11px] text-fg-dim">{req.requestId} · expires {new Date(req.expiresAt).toLocaleTimeString()}</div>
+                <div className="mt-4 font-mono text-[11px] text-fg-dim">{req.requestId} · expires {req.expiresAt ? new Date(req.expiresAt).toLocaleTimeString() : ''}</div>
               </Card>
               <CopyBox text={value} label="Copy request code" />
               <Link to="/m/scan"><Btn icon="scan">Next: scan customer&apos;s payment QR</Btn></Link>

@@ -41,16 +41,21 @@ export interface TxPayload {
   expiry: string;
 }
 
-/** Merchant payment-request QR */
+/**
+ * Merchant QR. Two forms:
+ *  - one-off request: requestId + expiresAt (+ optional fixed amount)
+ *  - permanent store QR: static=true, no requestId/expiry — the customer enters the amount
+ */
 export interface MerchantRequestQR {
   t: 'OPR';
   v: 1;
   merchantId: string;
   merchantName: string;
-  requestId: string;
+  requestId?: string;
   currency: 'PKR';
   amountPaisa?: number;
-  expiresAt: string;
+  expiresAt?: string;
+  static?: boolean;
 }
 
 /** Customer payment QR */

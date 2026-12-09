@@ -61,8 +61,8 @@ export function parseMerchantQR(text: string): MerchantRequestQR {
   } catch {
     throw new Error('Not a valid OfflinePay merchant code');
   }
-  if (o?.t !== 'OPR' || !o.merchantId || !o.merchantName || !o.requestId) throw new Error('Not an OfflinePay merchant request QR');
-  if (new Date(o.expiresAt).getTime() < Date.now()) throw new Error('This merchant request has expired — ask for a new QR');
+  if (o?.t !== 'OPR' || !o.merchantId || !o.merchantName || (!o.requestId && !o.static)) throw new Error('Not an OfflinePay merchant QR');
+  if (o.expiresAt && new Date(o.expiresAt).getTime() < Date.now()) throw new Error('This merchant request has expired — ask for a new QR');
   return o;
 }
 
@@ -80,7 +80,7 @@ export async function createPayment(req: MerchantRequestQR, amountPaisa: number,
     allowanceId: al.allowance.allowanceId,
     customerId,
     merchantId: req.merchantId,
-    requestId: req.requestId,
+    ...(req.requestId ? { requestId: req.requestId } : {}),
     amountPaisa,
     currency: 'PKR',
     nonce: randomNonce(),

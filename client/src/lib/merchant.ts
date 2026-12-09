@@ -25,6 +25,11 @@ export function makeRequest(s: Session, amountPaisa?: number): MerchantRequestQR
   };
 }
 
+/** Permanent store QR: merchant identity only, safe to print. Payments still expire individually (15 min). */
+export function storeQR(s: Session): MerchantRequestQR {
+  return { t: 'OPR', v: 1, merchantId: s.profile.id, merchantName: s.profile.name, currency: 'PKR', static: true };
+}
+
 export async function verifyAndStore(s: Session, p: PaymentQR) {
   const issuer = await db.getIssuerKeyCache();
   if (!issuer) throw new Error('Issuer key not provisioned. Go online once to download it.');

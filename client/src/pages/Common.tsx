@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
-  Alert, AnimatedNumber, Badge, Btn, Card, ConnectivityPill, Empty, KV, Logo, Modal, ProgressBar, Reveal, SectionTitle, Skeleton, Stat, toast,
+  Alert, AnimatedNumber, Badge, Btn, Card, ConnectivityPill, Empty, KV, Logo, Mark, Modal, ProgressBar, Reveal, SectionTitle, Skeleton, Stat, toast,
 } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { TrustLens } from '../components/TrustLens';
@@ -11,263 +11,12 @@ import { registerDeviceKey, fetchWallet } from '../lib/customer';
 import { provisionIssuerKey } from '../lib/merchant';
 import { api, getApiBase, pkr, setApiBase } from '../lib/net';
 import { proofForAdmin } from '../lib/proof';
+import { clearPin } from '../lib/pin';
 import { adminLogin, clearAdminToken, getAdminToken, isAuthError } from '../lib/admin';
 import type { Role, Session } from '../lib/types';
 
-const REPO = 'https://github.com/ali-nasir7/ofpay_hackathon';
 
-/* ================================================================== landing */
-
-export function Landing() {
-  return (
-    <div className="app-bg min-h-screen overflow-x-hidden">
-      {/* Nav */}
-      <header className="sticky top-0 z-30 border-b border-ink-700/50 bg-ink-950/70 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
-          <Logo />
-          <nav className="hidden items-center gap-7 text-sm text-fg-muted md:flex" aria-label="Sections">
-            <a href="#how" className="hover:text-fg">How it works</a>
-            <a href="#security" className="hover:text-fg">Security</a>
-            <a href="#sync" className="hover:text-fg">Sync &amp; settle</a>
-            <a href="#demo" className="hover:text-fg">Demo</a>
-          </nav>
-          <div className="flex items-center gap-3">
-            <ConnectivityPill compact />
-            <Link to="/c" className="hidden rounded-xl bg-volt px-4 py-2 text-sm font-semibold text-ink-950 hover:bg-volt-soft sm:block">Open wallet</Link>
-          </div>
-        </div>
-      </header>
-
-      {/* Hero */}
-      <section className="relative">
-        <div className="grid-lines pointer-events-none absolute inset-0" aria-hidden />
-        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pb-20 pt-14 lg:grid-cols-2 lg:pt-24">
-          <Reveal>
-            <span className="inline-flex items-center gap-2 rounded-full border border-volt/25 bg-volt/10 px-3 py-1 text-xs font-medium text-volt-soft">
-              <Icon name="wifiOff" className="h-3.5 w-3.5" /> Works with zero connectivity
-            </span>
-            <h1 className="mt-6 text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
-              In-person payments<br />that don&apos;t wait for <span className="bg-gradient-to-r from-volt to-aqua bg-clip-text text-transparent">the network.</span>
-            </h1>
-            <p className="mt-6 max-w-xl text-base leading-relaxed text-fg-muted">
-              OfflinePay lets a customer pay a merchant by QR when neither has internet. Payments are cryptographically signed on the customer&apos;s phone,
-              verified instantly on the merchant&apos;s device, and reconciled with the backend once either reconnects.
-            </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Link to="/c" className="inline-flex items-center justify-center gap-2 rounded-xl bg-volt px-6 py-3.5 text-sm font-semibold text-ink-950 shadow-[var(--shadow-volt)] hover:bg-volt-soft">
-                <Icon name="wallet" className="h-4 w-4" /> Try customer wallet
-              </Link>
-              <Link to="/m" className="inline-flex items-center justify-center gap-2 rounded-xl border border-ink-600 bg-ink-800/80 px-6 py-3.5 text-sm font-semibold hover:bg-ink-700">
-                <Icon name="store" className="h-4 w-4" /> Open merchant POS
-              </Link>
-            </div>
-            <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-xs text-fg-dim">
-              <span className="inline-flex items-center gap-1.5"><Icon name="key" className="h-3.5 w-3.5 text-volt" />ECDSA P-256 signatures</span>
-              <span className="inline-flex items-center gap-1.5"><Icon name="shield" className="h-3.5 w-3.5 text-volt" />Issuer-signed allowances</span>
-              <span className="inline-flex items-center gap-1.5"><Icon name="sync" className="h-3.5 w-3.5 text-volt" />Idempotent reconciliation</span>
-            </div>
-          </Reveal>
-          <HeroVisual />
-        </div>
-      </section>
-
-      {/* How it works */}
-      <section id="how" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-20">
-        <SectionHead kicker="How it works" title="Four steps from tap to settlement" />
-        <div className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          {([
-            ['shield', 'Reserve while online', 'The customer locks e.g. PKR 2,000 of their wallet. The issuer signs an allowance bound to the device key.'],
-            ['qr', 'Merchant shows a QR', 'A dynamic request with merchant ID, request ID and expiry. No network needed.'],
-            ['key', 'Customer signs', 'The wallet signs a canonical payment payload on-device and shows a payment QR.'],
-            ['checkCircle', 'Merchant verifies locally', 'Signatures, limits, expiry and duplicates checked instantly — receipt issued offline.'],
-          ] as [IconName, string, string][]).map(([icon, t, d], i) => (
-            <Reveal key={t} delay={i * 0.06}>
-              <div className="group h-full rounded-2xl border border-ink-700 bg-ink-850/70 p-6 transition hover:border-ink-500">
-                <div className="flex items-center justify-between">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-volt/20 bg-volt/10 text-volt"><Icon name={icon} /></span>
-                  <span className="font-mono text-xs text-fg-dim">0{i + 1}</span>
-                </div>
-                <h3 className="mt-5 font-semibold">{t}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-fg-muted">{d}</p>
-              </div>
-            </Reveal>
-          ))}
-        </div>
-      </section>
-
-      {/* Security */}
-      <section id="security" className="scroll-mt-20 border-y border-ink-700/50 bg-ink-900/40">
-        <div className="mx-auto grid max-w-6xl gap-12 px-5 py-20 lg:grid-cols-2">
-          <div>
-            <SectionHead kicker="Security & verification" title="Trust that travels with the payment" align="left" />
-            <p className="mt-5 text-sm leading-relaxed text-fg-muted">
-              Every payment QR carries everything the merchant needs to verify it offline: the issuer-signed allowance and the customer&apos;s signature over the
-              transaction. Private keys are generated non-extractable and never leave the customer&apos;s device.
-            </p>
-            <div className="mt-6 rounded-2xl border border-amber-400/20 bg-amber-400/5 p-4 text-xs leading-relaxed text-amber-100/90">
-              <b className="text-amber-200">Honest limits:</b> software-only offline payments can&apos;t prevent double-spending globally while devices are disconnected.
-              Exposure is capped by the reserved allowance and conflicts are detected at reconciliation.
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {([
-              ['Issuer signature', 'Allowance credential signed by the backend issuer key, cached by merchants.'],
-              ['Customer signature', 'ECDSA P-256 / SHA-256 over a canonical, deterministic payload.'],
-              ['Key binding', 'The customer key is embedded in the issuer-signed allowance.'],
-              ['Merchant & expiry', 'Payments are addressed to one merchant and expire in minutes.'],
-              ['Allowance limit', 'Spending is capped locally on both devices and re-checked on sync.'],
-              ['Duplicate detection', 'Transaction IDs are tracked locally and idempotently on the server.'],
-            ]).map(([t, d], i) => (
-              <Reveal key={t} delay={i * 0.04}>
-                <div className="h-full rounded-2xl border border-ink-700 bg-ink-850/80 p-5">
-                  <div className="flex items-center gap-2 text-sm font-semibold"><Icon name="check" className="h-4 w-4 text-volt" />{t}</div>
-                  <p className="mt-2 text-xs leading-relaxed text-fg-muted">{d}</p>
-                </div>
-              </Reveal>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Sync */}
-      <section id="sync" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-20">
-        <SectionHead kicker="Offline now, settle later" title="Verification is instant. Settlement is deferred." />
-        <div className="relative mt-12 grid gap-4 md:grid-cols-4">
-          <div className="absolute left-0 right-0 top-6 hidden h-px bg-gradient-to-r from-volt/60 via-aqua/40 to-ink-600 md:block" aria-hidden />
-          {([
-            ['Offline verified', 'Merchant device confirms the payment on the spot.', 'OFFLINE_VERIFIED'],
-            ['Sync pending', 'Signed records queue in IndexedDB on both devices.', 'SYNC_PENDING'],
-            ['Reconciled', 'Backend re-verifies, checks aggregate spend and duplicates.', 'RECONCILED'],
-            ['Settled (simulated)', 'Reserved funds move to the merchant. No real bank in this demo.', 'SETTLED_SIMULATED'],
-          ]).map(([t, d, s], i) => (
-            <Reveal key={t} delay={i * 0.07}>
-              <div className="relative">
-                <span className={`relative z-10 flex h-12 w-12 items-center justify-center rounded-full border bg-ink-900 ${i === 0 ? 'border-volt/60 text-volt' : 'border-ink-600 text-fg-muted'}`}>
-                  <span className="font-mono text-sm">{i + 1}</span>
-                </span>
-                <div className="mt-4"><Badge s={s} /></div>
-                <h3 className="mt-3 font-semibold">{t}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">{d}</p>
-              </div>
-            </Reveal>
-          ))}
-        </div>
-      </section>
-
-      {/* Demo */}
-      <section id="demo" className="mx-auto max-w-6xl scroll-mt-20 px-5 pb-24">
-        <div className="glass relative overflow-hidden rounded-[2rem] p-8 sm:p-10">
-          <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-volt/15 blur-3xl" aria-hidden />
-          <SectionHead kicker="Live demo" title="Pick a role and try a real offline payment" align="left" />
-          <div className="relative mt-8 grid gap-4 md:grid-cols-3">
-            <DemoCard to="/c" icon="wallet" title="Customer wallet" cred="ali / demo123" desc="Reserve an allowance, scan, sign and pay." primary />
-            <DemoCard to="/m" icon="store" title="Merchant POS" cred="restaurant / demo123" desc="Request, scan and verify payments offline." />
-            <DemoCard to="/admin" icon="activity" title="Back office" cred="Admin password required" desc="Reconciliation, conflicts and sync log." />
-          </div>
-          <p className="relative mt-6 text-xs text-fg-dim">Tip: open customer and merchant in two windows, then click the connectivity pill to simulate going offline.</p>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="border-t border-ink-700/50">
-        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-10 md:flex-row md:items-start md:justify-between">
-          <div className="max-w-sm">
-            <Logo />
-            <p className="mt-3 text-xs leading-relaxed text-fg-dim">Hackathon MVP. The issuer and settlement are simulated — OfflinePay is not connected to any bank or payment network.</p>
-          </div>
-          <div className="flex gap-10 text-sm">
-            <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-fg-dim">Product</div>
-              <Link to="/c" className="block text-fg-muted hover:text-fg">Customer</Link>
-              <Link to="/m" className="block text-fg-muted hover:text-fg">Merchant</Link>
-              <Link to="/admin" className="block text-fg-muted hover:text-fg">Back office</Link>
-            </div>
-            <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-fg-dim">Developers</div>
-              <a href={`${getApiBase()}/api/docs`} className="block text-fg-muted hover:text-fg">API docs</a>
-              <a href={REPO} target="_blank" rel="noreferrer" className="block text-fg-muted hover:text-fg">GitHub</a>
-            </div>
-          </div>
-        </div>
-        <div className="mx-auto max-w-6xl px-5 pb-8"><ServerSetting /></div>
-      </footer>
-    </div>
-  );
-}
-
-function SectionHead({ kicker, title, align = 'center' }: { kicker: string; title: string; align?: 'center' | 'left' }) {
-  return (
-    <div className={`relative ${align === 'center' ? 'text-center' : ''}`}>
-      <div className="text-xs font-semibold uppercase tracking-[0.2em] text-volt">{kicker}</div>
-      <h2 className={`mt-3 text-3xl font-semibold tracking-tight sm:text-4xl ${align === 'center' ? 'mx-auto max-w-2xl' : ''}`}>{title}</h2>
-    </div>
-  );
-}
-
-function DemoCard({ to, icon, title, cred, desc, primary }: { to: string; icon: IconName; title: string; cred: string; desc: string; primary?: boolean }) {
-  return (
-    <Link to={to} className={`group flex h-full flex-col rounded-2xl border p-5 transition ${primary ? 'border-volt/40 bg-volt/10 hover:bg-volt/15' : 'border-ink-600 bg-ink-850/80 hover:border-ink-500'}`}>
-      <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${primary ? 'bg-volt text-ink-950' : 'bg-ink-700 text-fg'}`}><Icon name={icon} /></span>
-      <div className="mt-4 font-semibold">{title}</div>
-      <div className="mt-1 text-sm text-fg-muted">{desc}</div>
-      <div className="mt-auto flex items-center justify-between pt-5">
-        <span className="font-mono text-xs text-fg-dim">{cred}</span>
-        <Icon name="arrowRight" className="h-4 w-4 text-fg-muted transition group-hover:translate-x-1 group-hover:text-volt" />
-      </div>
-    </Link>
-  );
-}
-
-/** Customer phone → merchant phone illustration. Decorative only. */
-function HeroVisual() {
-  return (
-    <div className="relative mx-auto h-[440px] w-full max-w-[520px]" aria-hidden>
-      <div className="absolute left-1/2 top-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-volt/10 blur-3xl" />
-      {/* Customer phone */}
-      <motion.div initial={{ opacity: 0, y: 20, rotate: -6 }} animate={{ opacity: 1, y: 0, rotate: -6 }} transition={{ duration: 0.6 }}
-        className="absolute left-0 top-6 w-[210px] rounded-[2rem] border border-ink-600 bg-ink-850 p-3 shadow-2xl sm:left-4">
-        <div className="rounded-[1.5rem] bg-ink-900 p-4">
-          <div className="text-[10px] uppercase tracking-widest text-fg-dim">Pay Demo Restaurant</div>
-          <div className="tabular mt-1 text-2xl font-semibold">PKR 1,000</div>
-          <div className="mt-3 grid grid-cols-7 gap-[3px] rounded-xl bg-white p-2.5">
-            {Array.from({ length: 49 }).map((_, i) => (
-              <span key={i} className={`aspect-square rounded-[2px] ${[0, 1, 2, 7, 9, 14, 15, 16, 4, 5, 6, 11, 13, 18, 19, 20, 28, 29, 30, 35, 37, 42, 43, 44, 24, 26, 32, 38, 40, 46, 22, 33].includes(i) ? 'bg-ink-950' : 'bg-transparent'}`} />
-            ))}
-          </div>
-          <div className="mt-3 flex items-center gap-1.5 text-[10px] text-volt"><Icon name="key" className="h-3 w-3" />Signed on device</div>
-        </div>
-      </motion.div>
-      {/* Beam */}
-      <svg className="absolute left-[38%] top-[44%] h-20 w-40" viewBox="0 0 160 80">
-        <motion.path d="M5 60 C 60 0, 100 0, 155 30" fill="none" stroke="url(#beam)" strokeWidth="2" strokeDasharray="6 6"
-          initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.2, delay: 0.5 }} />
-        <defs><linearGradient id="beam"><stop stopColor="#c6f432" /><stop offset="1" stopColor="#38d6f0" /></linearGradient></defs>
-      </svg>
-      {/* Merchant phone */}
-      <motion.div initial={{ opacity: 0, y: 30, rotate: 5 }} animate={{ opacity: 1, y: 0, rotate: 5 }} transition={{ duration: 0.6, delay: 0.25 }}
-        className="absolute bottom-0 right-0 w-[220px] rounded-[2rem] border border-ink-600 bg-ink-850 p-3 shadow-2xl sm:right-4">
-        <div className="rounded-[1.5rem] bg-gradient-to-b from-volt/25 to-ink-900 p-5 text-center">
-          <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 1.4, type: 'spring', damping: 12 }}
-            className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-volt text-ink-950 shadow-[0_0_30px_rgb(198_244_50/0.6)]">
-            <Icon name="check" className="h-6 w-6" />
-          </motion.span>
-          <div className="mt-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-volt-soft">Payment received</div>
-          <div className="tabular mt-1 text-2xl font-semibold">PKR 1,000</div>
-          <div className="mt-3 flex flex-col items-center gap-1.5">
-            <Badge s="OFFLINE_VERIFIED" />
-            <Badge s="PENDING" />
-          </div>
-        </div>
-      </motion.div>
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.8 }}
-        className="absolute right-6 top-4 rounded-xl border border-ink-600 bg-ink-850/90 px-3 py-2 text-[11px] text-fg-muted backdrop-blur">
-        <span className="inline-flex items-center gap-1.5"><Icon name="wifiOff" className="h-3.5 w-3.5 text-amber-300" />No internet on either phone</span>
-      </motion.div>
-    </div>
-  );
-}
-
-function ServerSetting() {
+export function ServerSetting() {
   const [open, setOpen] = useState(false);
   const [val, setVal] = useState(getApiBase());
   const [status, setStatus] = useState('');
@@ -313,6 +62,7 @@ export function Login() {
       const s = await api<Session>('/api/auth/login', { body: { username, password, role } });
       await db.setSession(s);
       if (role === 'customer') {
+        await clearPin(); // a password login resets the device payment PIN
         await registerDeviceKey(s);
         await fetchWallet(s);
       } else {
@@ -328,8 +78,25 @@ export function Login() {
   };
 
   return (
-    <div className="app-bg relative flex min-h-screen items-center px-5 py-10">
-      <div className="grid-lines pointer-events-none absolute inset-0" aria-hidden />
+    <div className="app-bg relative grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
+      <aside className="relative hidden overflow-hidden border-r border-ink-700/60 bg-ink-900/50 lg:flex lg:flex-col lg:justify-between lg:p-12">
+        <div className="grid-lines pointer-events-none absolute inset-0" aria-hidden />
+        <div className="pointer-events-none absolute -left-24 top-1/3 h-96 w-96 rounded-full bg-volt/10 blur-3xl" aria-hidden />
+        <Link to="/" className="relative"><Logo /></Link>
+        <div className="relative">
+          <Mark size={72} animated />
+          <h2 className="mt-8 max-w-md text-4xl font-semibold leading-[1.08]">{role === 'customer' ? 'Pay with confidence — even with no signal.' : 'Accept payments when the network won’t.'}</h2>
+          <ul className="mt-8 space-y-3 text-sm text-fg-muted">
+            {(role === 'customer'
+              ? ['Reserve an offline allowance while online', 'Authorize with your device PIN', 'Signed on this device — keys never leave it']
+              : ['Show one permanent store QR', 'Verify signed payments with zero network calls', 'Settlement reconciles automatically later']
+            ).map((t) => <li key={t} className="flex items-center gap-2.5"><Icon name="check" className="h-4 w-4 text-volt" />{t}</li>)}
+          </ul>
+        </div>
+        <p className="relative text-xs text-fg-dim">Prototype · simulated issuer &amp; settlement</p>
+      </aside>
+      <div className="relative flex items-center px-5 py-10">
+      <div className="grid-lines pointer-events-none absolute inset-0 lg:hidden" aria-hidden />
       <Reveal className="relative mx-auto w-full max-w-sm">
         <div className="flex items-center justify-between">
           <Link to="/"><Logo /></Link>
@@ -362,6 +129,7 @@ export function Login() {
             : <>Paying instead? <Link to="/login/customer" className="text-fg-muted underline hover:text-fg">Customer login</Link></>}
         </p>
       </Reveal>
+      </div>
     </div>
   );
 }
